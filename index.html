@@ -14,9 +14,9 @@
 
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 
-  <script type="module" src="app.js" defer></script>
-  <link rel="stylesheet" href="app.css"/>
-  
+  <script type="module" src="app.js?v=2026-11-22-1" defer></script>
+  <link rel="stylesheet" href="app.css?v=2026-11-22-1"/>
+
   <base href="/busterenkoleonik66.github.io/">
 </head>
 <body>
@@ -76,10 +76,6 @@
       window.TG_User = tg.initDataUnsafe?.user || null;
       window.TG_QueryId = tg.initDataUnsafe?.query_id || null;
       window.TG_InitData = tg.initData || '';
-      
-      console.log('TG WebApp ready');
-    } else {
-      console.warn('Telegram WebApp not available');
     }
     window.addEventListener('error', e => console.error('Global error:', e));
     window.addEventListener('unhandledrejection', e => console.error('Unhandled rejection:', e));
