@@ -46,8 +46,9 @@ function section(title) {
   console.log(`\n${title}`);
 }
 
-/** Рекурсивний список файлів у каталозі. */
+/** Рекурсивний список файлів у каталозі. Відсутній каталог — не помилка. */
 function listFiles(dir, filter = () => true) {
+  if (!existsSync(rel(dir))) return [];
   const out = [];
   for (const entry of readdirSync(rel(dir))) {
     const path = join(dir, entry);
