@@ -60,7 +60,9 @@ export default defineConfig({
         main: "index.html",
         admin: "admin.html",
         adminAlias: "admin/index.html",
-        mockMonobank: "mock-monobank.html",
+        // mock-monobank.html свідомо НЕ збирається: онлайн-оплату вимкнено.
+        // Файл лежить у проєкті, щоб інтеграцію можна було повернути —
+        // тоді достатньо додати рядок: mockMonobank: "mock-monobank.html",
       },
     },
   },

@@ -17,7 +17,9 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const DIST = join(ROOT, "dist");
 
-const PAGES = ["index.html", "admin.html", "admin/index.html", "mock-monobank.html"];
+// mock-monobank.html свідомо НЕ збирається (онлайн-оплату вимкнено), тому
+// його немає в списку сторінок Production.
+const PAGES = ["index.html", "admin.html", "admin/index.html"];
 /** Файли, які бандл підтягує самостійно (не з HTML). */
 const EXPECTED = ["assets/styles-BnU6PLaf.css"];
 
