@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Cybersfera.if — перехід до адмінки</title>
+  <!--
+    Бот будує посилання як `${MINIAPP_URL}/admin?club=<id>` (bot-webhook/src/main.js).
+    На статичному хостингу такого маршруту немає, тому ця сторінка існує саме для
+    нього: `/admin` → редірект на справжню панель `admin.html` з тими самими
+    параметрами. Без неї кнопка «Адмінка» в боті веде в 404 (або в демо-маршрут
+    /admin усередині UI-бандла).
+  -->
+  <script>
+    (function () {
+      var target = "../admin.html" + window.location.search + window.location.hash;
+      window.location.replace(target);
+    })();
+  </script>
+</head>
+<body>
+  <p style="font:15px/1.5 system-ui,sans-serif;padding:24px;color:#f5f0ff;background:#0d0820">
+    Переходимо до адмін-панелі… Якщо цього не сталося — <a href="../admin.html" style="color:#a78bfa">відкрий вручну</a>.
+  </p>
+</body>
+</html>

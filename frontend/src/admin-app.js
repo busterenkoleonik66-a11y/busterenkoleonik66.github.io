@@ -1,0 +1,1162 @@
+/**
+ * Cybersfera Admin Panel (standalone сторінка admin.html).
+ *
+ * Що змінилося проти початкової версії:
+ *  - усі запити йдуть через `callFunction` (POST + реальний конверт Appwrite
+ *    Functions). Раніше читання викликались як `fetch(..., { method: "GET",
+ *    body })` — браузер такий запит відхиляє, тому жодна вкладка не
+ *    завантажувалась;
+ *  - розмітка будується DOM-хелпером `h()`, а не шаблонними рядками з
+ *    `innerHTML`; зникли inline `onclick="closeModal()"`, які в модулі не
+ *    працюють (функція не у глобальній області) і через які кнопки "Скасувати"
+ *    кидали ReferenceError;
+ *  - вкладки описані одним масивом `TABS` (завантаження + рендер + ключ даних)
+ *    замість трьох паралельних switch-ів;
+ *  - чекбокси та числа формуються явно (`isActive: false`, `Number(...)`),
+ *    а не через `Object.fromEntries(new FormData(...))`;
+ *  - помилки завантаження видно у вкладці, а не в консолі;
+ *  - прибрано кнопку блокування користувача: вона викликала set_user_role з
+ *    однаковою роллю в обох гілках, тобто не робила нічого.
+ */
+
+import { callFunction, authTelegram, createSessionFromToken, getCurrentUser, cancelBooking } from "./appwrite-client.js";
+import { getClubId } from "./club.js";
+import { h, clear } from "./dom.js";
+import { formatMoney, formatDateTime, formatHourRange } from "./format.js";
+
+const ADMIN_API_FUNCTION = "admin-api";
+
+/**
+ * Один виклик admin-api.
+ *
+ * Бекенд диспетчеризує дії за `req.method`: читання (dashboard, bookings,
+ * categories…) обробляються лише для GET, записи (create_/update_/delete_…)
+ * лише для POST. Якщо надіслати читання як POST — буде `UNKNOWN_ACTION`.
+ *
+ * @param {string} action
+ * @param {object} [params]
+ * @param {"GET" | "POST"} [method]
+ */
+function adminApi(action, params = {}, method = "POST") {
+  return callFunction(ADMIN_API_FUNCTION, { action, ...params }, { method });
+}
+
+/* ========== Стан ========== */
+
+const state = {
+  clubId: null,
+  user: null,
+  activeTab: "dashboard",
+  data: {},
+  errors: {},
+  /** Фільтри вкладки "Бронювання" (зберігаються між перезавантаженнями). */
+  bookingFilters: {},
+  loading: false,
+};
+
+const root = document.getElementById("admin-root");
+
+/* ========== Дрібні утиліти ========== */
+
+/** Відповідь бекенду може бути масивом або `{ rows: [...] }`. */
+function toRows(value) {
+  if (Array.isArray(value)) return value;
+  if (Array.isArray(value?.rows)) return value.rows;
+  return [];
+}
+
+function parseJson(value, fallback) {
+  if (value && typeof value === "object") return value;
+  try {
+    return value ? JSON.parse(value) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+async function copyToClipboard(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let toastContainer = null;
+
+/** Спливаюче повідомлення (стилі — у styles/admin.css). */
+function showToast(message, type = "info") {
+  if (!toastContainer) {
+    toastContainer = h("div", { id: "toast-container" });
+    document.body.append(toastContainer);
+  }
+  const toast = h("div", { className: `toast toast-${type}` }, message);
+  toastContainer.append(toast);
+  setTimeout(() => {
+    toast.classList.add("toast-out");
+    setTimeout(() => toast.remove(), 300);
+  }, 3000);
+}
+
+/* ========== Спільні елементи ========== */
+
+/** Таблиця: columns = [{ label, className?, render(row) }]. */
+function table(columns, rows, emptyText = "Немає даних") {
+  if (!rows.length) return h("p", { className: "empty-state" }, emptyText);
+  return h(
+    "div",
+    { className: "table-wrapper" },
+    h("table", { className: "admin-table" }, [
+      h("thead", {}, h("tr", {}, columns.map((column) => h("th", {}, column.label)))),
+      h(
+        "tbody",
+        {},
+        rows.map((row) =>
+          h(
+            "tr",
+            {},
+            columns.map((column) => h("td", { className: column.className }, column.render(row))),
+          ),
+        ),
+      ),
+    ]),
+  );
+}
+
+function badge(className, text) {
+  return h("span", { className: `badge ${className}` }, text);
+}
+
+function statCard(label, value, sub) {
+  return h("div", { className: "stat-card" }, [
+    h("div", { className: "stat-value" }, value),
+    h("div", { className: "stat-label" }, label),
+    h("div", { className: "stat-sub" }, sub),
+  ]);
+}
+
+function toolbar(title, ...controls) {
+  return h("div", { className: "toolbar" }, [h("h2", {}, title), h("div", { className: "toolbar-controls" }, controls)]);
+}
+
+/** Поле форми з декларативного опису. */
+function formField(field) {
+  const { name, label, type = "text", value, options, ...rest } = field;
+
+  let input;
+  if (type === "select") {
+    input = h(
+      "select",
+      { name, ...rest },
+      (options ?? []).map((option) =>
+        h("option", { value: option.value, selected: String(option.value) === String(value) }, option.label),
+      ),
+    );
+  } else if (type === "textarea") {
+    input = h("textarea", { name, rows: field.rows ?? 3, ...rest }, value ?? "");
+  } else if (type === "checkbox") {
+    input = h("input", { type: "checkbox", name, checked: Boolean(value) });
+  } else {
+    input = h("input", { type, name, value: value ?? "", ...rest });
+  }
+
+  const control = type === "checkbox" ? h("label", { className: "checkbox-field" }, [input, label]) : h("label", {}, [label, input]);
+  return h("div", { className: type === "checkbox" ? "form-group-inline" : "form-group" }, control);
+}
+
+/** Приводить значення форми до типів за описом полів. */
+function readForm(form, fields) {
+  const values = {};
+  for (const field of fields) {
+    const input = form.elements[field.name];
+    if (!input) continue;
+    if (field.type === "checkbox") {
+      values[field.name] = input.checked;
+    } else if (field.type === "number") {
+      // Порожнє число НЕ надсилаємо: бекенд тоді лишить поточне значення
+      // (а для обов'язкових полів сам скаже, що поле потрібне).
+      const raw = input.value.trim();
+      if (raw !== "") values[field.name] = Number(raw);
+    } else {
+      values[field.name] = input.value.trim();
+    }
+  }
+  return values;
+}
+
+/* ========== Модальне вікно ========== */
+
+let openModal = null;
+
+function closeModal() {
+  if (!openModal) return;
+  openModal.remove();
+  openModal = null;
+  document.body.style.overflow = "";
+  document.removeEventListener("keydown", onModalKeydown);
+}
+
+function onModalKeydown(event) {
+  if (event.key === "Escape") closeModal();
+}
+
+/**
+ * Модалка з декларативною формою.
+ * `onSubmit` повертає `false`, якщо модалку треба лишити відкритою (помилка).
+ *
+ * @param {{ title: string, fields?: object[], submitLabel?: string, onSubmit?: (values: object) => Promise<unknown>|unknown }} options
+ */
+function showFormModal({ title, fields = [], submitLabel = "Зберегти", onSubmit }) {
+  closeModal();
+  const form = fields.length ? h("form", { className: "modal-form" }) : null;
+  const submitButton = onSubmit ? h("button", { type: "submit", className: "btn-primary" }, submitLabel) : null;
+
+  const dialog = h("div", { className: "modal", role: "dialog", "aria-modal": "true", "aria-label": title }, [
+    h("h3", {}, title),
+    form
+      ? [
+          ...fields.map(formField),
+          h("div", { className: "form-actions" }, [
+            submitButton,
+            h("button", { type: "button", className: "btn-secondary", onClick: closeModal }, "Скасувати"),
+          ]),
+        ]
+      : null,
+  ]);
+
+  const overlay = h("div", { className: "modal-overlay" }, dialog);
+  overlay.addEventListener("click", (event) => {
+    if (event.target === overlay) closeModal();
+  });
+
+  if (form && onSubmit) {
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (submitButton) submitButton.disabled = true;
+      try {
+        const result = await onSubmit(readForm(form, fields));
+        if (result !== false) closeModal();
+      } catch (error) {
+        showToast(error.message, "error");
+      } finally {
+        if (submitButton) submitButton.disabled = false;
+      }
+    });
+  }
+
+  document.body.style.overflow = "hidden";
+  document.body.append(overlay);
+  document.addEventListener("keydown", onModalKeydown);
+  openModal = overlay;
+  overlay.querySelector("input, select, textarea, button")?.focus();
+}
+
+/* ========== Вкладки ========== */
+
+const TABS = [
+  { id: "dashboard", label: "Дашборд", icon: "📊", key: "dashboard", load: loadDashboard, render: renderDashboard },
+  { id: "bookings", label: "Бронювання", icon: "📅", key: "bookings", load: loadBookings, render: renderBookings },
+  { id: "seats", label: "Місця", icon: "🪑", key: "seats", load: loadSeats, render: renderSeats },
+  { id: "categories", label: "Категорії", icon: "📦", key: "categories", load: loadCategories, render: renderCategories },
+  { id: "prices", label: "Ціни", icon: "💰", key: "prices", load: loadPrices, render: renderPrices },
+  { id: "clients", label: "Клієнти", icon: "👥", key: "clients", load: loadClients, render: renderClients },
+  { id: "invites", label: "Запрошення", icon: "📨", key: "invites", load: loadInvites, render: renderInvites },
+  { id: "settings", label: "Налаштування", icon: "⚙️", key: "settings", load: loadSettings, render: renderSettings },
+  { id: "bot", label: "Бот", icon: "🤖", key: "botSettings", load: loadBotSettings, render: renderBotSettings },
+  { id: "audit", label: "Аудит", icon: "📋", key: "auditLog", load: loadAudit, render: renderAudit },
+];
+
+const tabById = (id) => TABS.find((tab) => tab.id === id) ?? TABS[0];
+
+/* ========== Рендер ========== */
+
+function render() {
+  if (!root) return;
+  clear(root);
+  root.append(renderHeader(), renderTabs(), renderContent());
+}
+
+function renderHeader() {
+  return h("header", { className: "admin-header" }, [
+    h("div", { className: "admin-header-left" }, [
+      h("h1", { className: "admin-title" }, state.data.club?.name || "Cybersfera"),
+      h("span", { className: "admin-badge" }, "Адмін-панель"),
+    ]),
+    h("div", { className: "admin-header-right" }, [
+      h("button", { className: "btn-ghost", onClick: () => loadAll() }, "⟳ Оновити"),
+      h("button", { className: "btn-ghost", onClick: () => (window.location.href = "./") }, "На сайт"),
+      h("button", { className: "btn-ghost", onClick: () => window.Telegram?.WebApp?.close() }, "Закрити"),
+    ]),
+  ]);
+}
+
+function renderTabs() {
+  return h(
+    "nav",
+    { className: "admin-tabs", role: "tablist" },
+    h(
+      "div",
+      { className: "admin-tabs-scroll" },
+      TABS.map((tab) =>
+        h(
+          "button",
+          {
+            className: `admin-tab${state.activeTab === tab.id ? " active" : ""}`,
+            role: "tab",
+            "aria-selected": state.activeTab === tab.id,
+            onClick: () => selectTab(tab.id),
+          },
+          [h("span", { className: "tab-icon" }, tab.icon), tab.label],
+        ),
+      ),
+    ),
+  );
+}
+
+function renderContent() {
+  const tab = tabById(state.activeTab);
+  if (state.loading) return h("div", { className: "admin-content loading" }, h("div", { className: "spinner" }));
+
+  const error = state.errors[tab.id];
+  return h("div", { className: "admin-content" }, [
+    error ? h("div", { className: "error-banner" }, [h("span", {}, error), h("button", { className: "btn-sm", onClick: () => selectTab(tab.id, { force: true }) }, "Повторити")]) : null,
+    tab.render(),
+  ]);
+}
+
+/* ========== Dashboard ========== */
+
+function renderDashboard() {
+  const data = state.data.dashboard || {};
+  const revenue = data.revenue || {};
+  const count = data.bookingsCount || {};
+  return h("div", { className: "dashboard-grid" }, [
+    h("section", { className: "card" }, [
+      h("h2", {}, "Виручка (тільки completed)"),
+      h("div", { className: "stats-row" }, [
+        statCard("Сьогодні", formatMoney(revenue.day ?? 0), `${count.day ?? 0} бронь`),
+        statCard("Тиждень", formatMoney(revenue.week ?? 0), `${count.week ?? 0} бронь`),
+        statCard("Місяць", formatMoney(revenue.month ?? 0), `${count.month ?? 0} бронь`),
+      ]),
+    ]),
+    h("section", { className: "card" }, [
+      h("h2", {}, "Поточний стан"),
+      h("div", { className: "stats-row" }, [
+        statCard("Активні зараз", data.activeNow ?? 0, "Сесій у процесі"),
+        statCard("Всього місць", data.totalSeats ?? 0, "У клубі"),
+      ]),
+    ]),
+  ]);
+}
+
+/* ========== Бронювання ========== */
+
+function renderBookings() {
+  const bookings = toRows(state.data.bookings);
+  const total = state.data.bookings?.total ?? bookings.length;
+
+  const setFilter = (patch) => {
+    state.bookingFilters = { ...state.bookingFilters, ...patch };
+    refreshTab("bookings");
+  };
+
+  // Значення селекта ставимо ПІСЛЯ наповнення опціями: якщо присвоїти його
+  // через props, воно застосується до порожнього <select> і скинеться на першу опцію.
+  const statusSelect = h(
+    "select",
+    {
+      className: "filter-select",
+      onChange: (event) => setFilter({ status: event.target.value || undefined }),
+    },
+    [
+      h("option", { value: "" }, "Усі статуси"),
+      h("option", { value: "pending" }, "Очікують"),
+      h("option", { value: "confirmed" }, "Підтверджені"),
+      h("option", { value: "active" }, "Активні"),
+      h("option", { value: "completed" }, "Завершені"),
+      h("option", { value: "cancelled" }, "Скасовані"),
+    ],
+  );
+  statusSelect.value = state.bookingFilters.status ?? "";
+
+  return h("div", {}, [
+    toolbar(
+      `Бронювання (${total})`,
+      statusSelect,
+      h("input", {
+        type: "date",
+        className: "filter-input",
+        value: state.bookingFilters.date ?? "",
+        onChange: (event) => setFilter({ date: event.target.value || undefined }),
+      }),
+      h("button", { className: "btn-primary", onClick: () => refreshTab("bookings") }, "Оновити"),
+    ),
+    table(
+      [
+        { label: "Код", render: (b) => b.code },
+        { label: "Гравець", render: (b) => b.customerName || b.player || "—" },
+        { label: "Місце", render: (b) => b.seatLabel || b.seatId || "—" },
+        { label: "Дата", render: (b) => b.date || "—" },
+        {
+          label: "Час",
+          render: (b) => {
+            const start = Number(b.startHour ?? 0);
+            return formatHourRange(start, b.endHour ?? start + Number(b.hours ?? 0));
+          },
+        },
+        { label: "Статус", render: (b) => badge(`status-${b.status}`, b.status) },
+        { label: "Сума", render: (b) => formatMoney(b.totalAmount) },
+        { label: "Дії", className: "actions", render: renderBookingActions },
+      ],
+      bookings,
+      "Бронювань не знайдено",
+    ),
+  ]);
+}
+
+/**
+ * Дії з бронюванням.
+ *
+ * «Підтвердити» тут недоступне: у `admin-api` такої дії немає — бронювання
+ * підтверджує бот (`bot-webhook`, кнопка в повідомленні адміну). Кнопку лишаємо
+ * видимою, але вимкненою, щоб не показувати фальшивий успіх.
+ * «Скасувати» працює через окрему функцію `cancel-booking`.
+ */
+function renderBookingActions(booking) {
+  if (!["pending", "confirmed"].includes(booking.status)) return h("span", { className: "text-muted" }, "—");
+  // Бекенд забороняє скасування після початку сесії (cancel-booking: startsAt <= now),
+  // тому не показуємо кнопку, яка гарантовано впаде.
+  const started = booking.startsAt ? Date.parse(booking.startsAt) <= Date.now() : false;
+  return h("div", { className: "action-buttons" }, [
+    h(
+      "button",
+      {
+        className: "btn-sm btn-success",
+        disabled: true,
+        title: "Підтвердження робить бот (кнопка в повідомленні). У admin-api такої дії немає.",
+      },
+      "✅ Підтвердити",
+    ),
+    h(
+      "button",
+      {
+        className: "btn-sm btn-danger",
+        disabled: started,
+        title: started ? "Сесія вже почалася — бекенд не дозволяє скасування" : undefined,
+        onClick: () => cancelBookingAdmin(booking.$id),
+      },
+      "❌ Скасувати",
+    ),
+  ]);
+}
+
+async function cancelBookingAdmin(bookingId) {
+  if (!confirm("Скасувати це бронювання?")) return;
+  await runAction(() => cancelBooking(bookingId), "Бронь скасовано", "bookings");
+}
+
+/* ========== Місця ========== */
+
+function renderSeats() {
+  const seats = state.data.seats;
+  const groups = [];
+
+  if (Array.isArray(seats)) {
+    const byCategory = new Map();
+    for (const seat of seats) byCategory.set(seat.categoryId ?? "—", [...(byCategory.get(seat.categoryId ?? "—") ?? []), seat]);
+    for (const [categoryId, list] of byCategory) groups.push({ title: categoryId, seats: list });
+  } else {
+    for (const [categoryId, group] of Object.entries(seats ?? {})) {
+      groups.push({ title: group?.category?.name || categoryId, seats: toRows(group?.seats) });
+    }
+  }
+
+  return h("div", {}, [
+    toolbar("Місця по категоріях", h("button", { className: "btn-primary", onClick: showCreateSeatModal }, "+ Додати місце")),
+    groups.length
+      ? groups.map((group) =>
+          h("section", { className: "card" }, [
+            h("h3", { className: "card-title" }, `${group.title} — ${group.seats.length} місць`),
+            h(
+              "div",
+              { className: "seats-grid" },
+              group.seats.map((seat) =>
+                h("div", { className: `seat-chip${seat.isActive === false ? " inactive" : ""}` }, [
+                  h("span", { className: "seat-label" }, seat.label),
+                  h("span", { className: "seat-slotkey" }, seat.slotKey),
+                  seat.isActive === false ? h("span", { className: "seat-inactive" }, "неактивне") : null,
+                ]),
+              ),
+            ),
+          ]),
+        )
+      : h("p", { className: "empty-state" }, "Місць не знайдено"),
+  ]);
+}
+
+function showCreateSeatModal() {
+  const categories = toRows(state.data.categories);
+  if (!categories.length) return showToast("Спочатку створіть категорію", "error");
+
+  showFormModal({
+    title: "Нове місце",
+    fields: [
+      { name: "categoryId", label: "Категорія", type: "select", required: true, options: categories.map((c) => ({ value: c.$id, label: c.name })) },
+      { name: "number", label: "Номер (напр. 01, 02)", required: true, maxlength: 4 },
+      { name: "label", label: "Підпис (опціонально)" },
+      { name: "sortOrder", label: "Порядок", type: "number", value: 0, min: 0 },
+    ],
+    onSubmit: (values) => runAction(() => adminApi("create_seat", values), "Місце створено", "seats"),
+  });
+}
+
+/* ========== Категорії ========== */
+
+function renderCategories() {
+  const categories = toRows(state.data.categories);
+  return h("div", {}, [
+    toolbar(
+      "Категорії / Зали",
+      h("button", { className: "btn-primary", onClick: showCreateCategoryModal }, "+ Додати категорію"),
+    ),
+    table(
+      [
+        { label: "Назва", render: (c) => c.name },
+        { label: "Slug", className: "font-mono", render: (c) => c.slug },
+        { label: "Тип", render: (c) => c.kind },
+        { label: "Код", className: "font-mono", render: (c) => c.shortCode },
+        { label: "Колір", render: (c) => h("span", { className: "color-swatch", style: { background: c.color } }) },
+        { label: "Порядок", render: (c) => c.sortOrder },
+        { label: "Активна", render: (c) => badge(c.isActive ? "status-active" : "status-inactive", c.isActive ? "Так" : "Ні") },
+        {
+          label: "Дії",
+          className: "actions",
+          render: (c) =>
+            h("div", { className: "action-buttons" }, [
+              h("button", { className: "btn-sm", onClick: () => showEditCategoryModal(c) }, "✏️"),
+              h("button", { className: "btn-sm btn-danger", onClick: () => deleteCategory(c.$id) }, "🗑️"),
+            ]),
+        },
+      ],
+      categories,
+      "Категорій немає",
+    ),
+  ]);
+}
+
+function showCreateCategoryModal() {
+  showFormModal({
+    title: "Нова категорія",
+    fields: [
+      { name: "name", label: "Назва", required: true },
+      { name: "slug", label: "Slug", required: true },
+      {
+        name: "kind",
+        label: "Тип",
+        type: "select",
+        value: "pc",
+        options: ["pc", "console", "vr", "racing", "other"].map((value) => ({ value, label: value })),
+      },
+      { name: "shortCode", label: "Короткий код (2–4 символи)", required: true, maxlength: 4 },
+      { name: "color", label: "Колір", type: "color", value: "#7C5CFF" },
+      { name: "sortOrder", label: "Порядок", type: "number", value: 0, min: 0 },
+    ],
+    onSubmit: (values) => runAction(() => adminApi("create_category", values), "Категорію створено", "categories"),
+  });
+}
+
+function showEditCategoryModal(category) {
+  showFormModal({
+    title: `Редагувати: ${category.name}`,
+    fields: [
+      { name: "name", label: "Назва", value: category.name },
+      { name: "color", label: "Колір", type: "color", value: category.color || "#7C5CFF" },
+      { name: "sortOrder", label: "Порядок", type: "number", value: category.sortOrder ?? 0 },
+      { name: "isActive", label: "Активна", type: "checkbox", value: category.isActive },
+    ],
+    onSubmit: (values) => runAction(() => adminApi("update_category", { id: category.$id, ...values }), "Оновлено", "categories"),
+  });
+}
+
+async function deleteCategory(id) {
+  if (!confirm("Видалити категорію? Це неможливо, якщо є місця.")) return;
+  await runAction(() => adminApi("delete_category", { id }), "Видалено", "categories");
+}
+
+/* ========== Ціни та пакети ========== */
+
+function renderPrices() {
+  const prices = toRows(state.data.prices);
+  const packages = toRows(state.data.packages);
+
+  return h("div", {}, [
+    h("section", { className: "card" }, [
+      h("h3", {}, "Базові ціни (за годину)"),
+      table(
+        [
+          { label: "Категорія", render: (p) => p.categoryId },
+          { label: "За годину", render: (p) => formatMoney(p.pricePerHour) },
+          { label: "Мін. год", render: (p) => p.minHours },
+          { label: "Макс. год", render: (p) => p.maxHours },
+          { label: "Валюта", render: (p) => p.currency },
+          { label: "Активна", render: (p) => (p.isActive ? "Так" : "Ні") },
+          { label: "Дії", className: "actions", render: (p) => h("button", { className: "btn-sm", onClick: () => showEditPriceModal(p) }, "✏️") },
+        ],
+        prices,
+        "Цін немає",
+      ),
+    ]),
+    h("section", { className: "card" }, [
+      h("div", { className: "card-header" }, [
+        h("h3", {}, "Пакети годин"),
+        h("button", { className: "btn-primary", onClick: showCreatePackageModal }, "+ Додати пакет"),
+      ]),
+      table(
+        [
+          { label: "Категорія", render: (p) => p.categoryId },
+          { label: "Годин", render: (p) => p.hours },
+          { label: "Ціна", render: (p) => formatMoney(p.price) },
+          { label: "Назва", render: (p) => p.label },
+          { label: "Порядок", render: (p) => p.sortOrder },
+          { label: "Активний", render: (p) => (p.isActive ? "Так" : "Ні") },
+          {
+            label: "Дії",
+            className: "actions",
+            render: (p) =>
+              h("div", { className: "action-buttons" }, [
+                h("button", { className: "btn-sm", onClick: () => showEditPackageModal(p) }, "✏️"),
+                h(
+                  "button",
+                  {
+                    className: "btn-sm btn-danger",
+                    disabled: true,
+                    title: "У admin-api немає дії delete_package — видалення пакетів на бекенді не реалізовано.",
+                  },
+                  "🗑️",
+                ),
+              ]),
+          },
+        ],
+        packages,
+        "Пакетів немає",
+      ),
+    ]),
+  ]);
+}
+
+function categoryOptions() {
+  return toRows(state.data.categories).map((category) => ({
+    value: category.$id,
+    label: category.name || category.$id,
+  }));
+}
+
+function showEditPriceModal(price) {
+  showFormModal({
+    title: `Редагувати ціну: ${price.categoryId}`,
+    fields: [
+      { name: "pricePerHour", label: "За годину (копійки)", type: "number", value: price.pricePerHour ?? 0, min: 0 },
+      { name: "minHours", label: "Мін. годин", type: "number", value: price.minHours ?? 1, min: 1 },
+      { name: "maxHours", label: "Макс. годин", type: "number", value: price.maxHours ?? 24, min: 1 },
+      { name: "isActive", label: "Активна", type: "checkbox", value: price.isActive },
+    ],
+    onSubmit: (values) => runAction(() => adminApi("update_price", { id: price.$id, ...values }), "Оновлено", "prices"),
+  });
+}
+
+function showCreatePackageModal() {
+  const prices = toRows(state.data.prices);
+  if (!prices.length) return showToast("Спочатку створіть ціни", "error");
+
+  showFormModal({
+    title: "Новий пакет",
+    fields: [
+      {
+        name: "priceId",
+        label: "Ціна",
+        type: "select",
+        required: true,
+        options: prices.map((price) => ({
+          value: price.$id,
+          label: `${price.categoryId} — ${formatMoney(price.pricePerHour)}/год`,
+        })),
+      },
+      { name: "categoryId", label: "Категорія", type: "select", required: true, options: categoryOptions() },
+      { name: "hours", label: "Годин", type: "number", required: true, min: 1, max: 24 },
+      { name: "price", label: "Ціна пакета (копійки)", type: "number", required: true, min: 0 },
+      { name: "label", label: "Назва", placeholder: "3 години" },
+      { name: "sortOrder", label: "Порядок", type: "number", value: 0, min: 0 },
+    ],
+    onSubmit: (values) => runAction(() => adminApi("create_package", values), "Пакет створено", "prices"),
+  });
+}
+
+function showEditPackageModal(pack) {
+  showFormModal({
+    title: `Редагувати пакет: ${pack.label || pack.$id}`,
+    fields: [
+      { name: "hours", label: "Годин", type: "number", value: pack.hours ?? 1, min: 1 },
+      { name: "price", label: "Ціна (копійки)", type: "number", value: pack.price ?? 0, min: 0 },
+      { name: "label", label: "Назва", value: pack.label ?? "" },
+      { name: "sortOrder", label: "Порядок", type: "number", value: pack.sortOrder ?? 0 },
+      { name: "isActive", label: "Активний", type: "checkbox", value: pack.isActive },
+    ],
+    onSubmit: (values) => runAction(() => adminApi("update_package", { id: pack.$id, ...values }), "Оновлено", "prices"),
+  });
+}
+
+/* ========== Клієнти ========== */
+
+function renderClients() {
+  const clients = toRows(state.data.clients);
+  return h("div", {}, [
+    toolbar(`Клієнти (${clients.length})`),
+    table(
+      [
+        { label: "Нік", className: "font-mono", render: (c) => c.username || "—" },
+        { label: "Ім'я", render: (c) => `${c.firstName || ""} ${c.lastName || ""}`.trim() || "—" },
+        { label: "Роль", render: (c) => badge(`role-${c.role}`, c.role) },
+        { label: "Баланс", render: (c) => formatMoney(c.balance) },
+        { label: "Візитів", render: (c) => c.visits },
+        { label: "Витрачено", render: (c) => formatMoney(c.totalSpent) },
+        { label: "Останній візит", render: (c) => (c.lastVisitAt ? formatDateTime(c.lastVisitAt) : "—") },
+        {
+          label: "Дії",
+          className: "actions",
+          render: (c) => h("button", { className: "btn-sm", onClick: () => showChangeRoleModal(c) }, "👤 Роль"),
+        },
+      ],
+      clients,
+      "Клієнтів немає",
+    ),
+  ]);
+}
+
+function showChangeRoleModal(client) {
+  showFormModal({
+    title: `Змінити роль: ${client.username || client.userId}`,
+    fields: [
+      {
+        name: "role",
+        label: "Роль",
+        type: "select",
+        value: client.role,
+        options: ["client", "manager", "admin", "owner"].map((role) => ({ value: role, label: role })),
+      },
+    ],
+    onSubmit: (values) => runAction(() => adminApi("set_user_role", { userId: client.userId, ...values }), "Роль оновлено", "clients"),
+  });
+}
+
+/* ========== Запрошення ========== */
+
+function inviteStatus(invite) {
+  if (invite.isRevoked) return badge("status-revoked", "Відкликане");
+  if (invite.usedBy) return badge("status-used", "Використане");
+  if (new Date(invite.expiresAt) < new Date()) return badge("status-expired", "Прострочене");
+  return badge("status-active", "Активне");
+}
+
+function renderInvites() {
+  const invites = toRows(state.data.invites);
+  return h("div", {}, [
+    toolbar("Запрошення адмінів", h("button", { className: "btn-primary", onClick: showCreateInviteModal }, "+ Створити запрошення")),
+    table(
+      [
+        { label: "Код (підказка)", className: "font-mono", render: (i) => i.codeHint },
+        { label: "Роль", render: (i) => i.role },
+        { label: "Створено", render: (i) => formatDateTime(i.$createdAt) },
+        { label: "Закінчується", render: (i) => formatDateTime(i.expiresAt) },
+        { label: "Використано", render: (i) => (i.usedBy ? `Так (${i.usedBy})` : "Ні") },
+        { label: "Статус", render: inviteStatus },
+        {
+          label: "Дії",
+          className: "actions",
+          render: (i) =>
+            !i.isRevoked && !i.usedBy && new Date(i.expiresAt) > new Date()
+              ? h("button", { className: "btn-sm btn-danger", onClick: () => revokeInvite(i.$id) }, "Відкликати")
+              : h("span", { className: "text-muted" }, "—"),
+        },
+      ],
+      invites,
+      "Запрошень немає",
+    ),
+  ]);
+}
+
+function showCreateInviteModal() {
+  showFormModal({
+    title: "Нове запрошення",
+    fields: [
+      {
+        name: "role",
+        label: "Роль",
+        type: "select",
+        value: "admin",
+        options: [
+          { value: "admin", label: "Admin" },
+          { value: "manager", label: "Manager" },
+        ],
+      },
+      { name: "expiresDays", label: "Днів дії", type: "number", value: 7, min: 1, max: 365 },
+      { name: "note", label: "Примітка" },
+    ],
+    onSubmit: async (values) => {
+      const result = await adminApi("create_invite", values);
+      const copied = result.inviteUrl ? await copyToClipboard(result.inviteUrl) : false;
+      showToast(`Запрошення створено${copied ? " (скопійовано)" : ""}: ${result.inviteUrl ?? ""}`, "success");
+      await refreshTab("invites");
+    },
+  });
+}
+
+async function revokeInvite(id) {
+  if (!confirm("Відкликати це запрошення?")) return;
+  await runAction(() => adminApi("revoke_invite", { id }), "Відкликано", "invites");
+}
+
+/* ========== Налаштування ========== */
+
+/** Текстове поле JSON: об'єкт/масив показуємо як форматований JSON. */
+function jsonText(value, fallback) {
+  const parsed = value ?? fallback;
+  return typeof parsed === "string" ? parsed : JSON.stringify(parsed, null, 2);
+}
+
+function renderSettings() {
+  const settings = state.data.settings || {};
+  const numberFields = [
+    ["minHours", "Мін. годин", 1, 12],
+    ["maxHours", "Макс. годин", 1, 24],
+    ["freeUntilHours", "Безкоштовно до (год)", 0, 12],
+    ["prepayFromHours", "Передоплата від (год)", 1, 24],
+    ["prepayPercent", "% передоплати", 0, 100],
+    ["prepayFixed", "Фікс. передоплата", 0, 1000000],
+    ["maxDaysAhead", "Днів уперед", 1, 365],
+    ["slotStepMinutes", "Крок слота (хв)", 30, 120],
+    ["reminderMinutes", "Нагадування за (хв)", 5, 1440],
+    ["holdMinutes", "Утримання (хв)", 5, 120],
+    ["cancelBeforeHours", "Скасування за (год)", 0, 48],
+  ];
+
+  const form = h("form", { className: "settings-form" }, [
+    h("div", { className: "form-row" }, [
+      formField({ name: "bookingEnabled", label: "Бронювання увімкнено", type: "checkbox", value: settings.bookingEnabled }),
+      ...numberFields.slice(0, 2).map(([name, label, min, max]) => formField({ name, label, type: "number", value: settings[name] ?? "", min, max })),
+    ]),
+    ...[2, 5, 8].map((start) =>
+      h(
+        "div",
+        { className: "form-row" },
+        numberFields.slice(start, start + 3).map(([name, label, min, max]) => formField({ name, label, type: "number", value: settings[name] ?? "", min, max })),
+      ),
+    ),
+    formField({ name: "workingHours", label: "Графік роботи (JSON)", type: "textarea", value: jsonText(settings.workingHours, {}) }),
+    formField({ name: "bookingRules", label: "Правила бронювання (JSON масив)", type: "textarea", value: jsonText(settings.bookingRules, []) }),
+    formField({ name: "botCommands", label: "Команди бота (JSON масив)", type: "textarea", value: jsonText(settings.botCommands, []) }),
+    h("div", { className: "form-row" }, [
+      formField({ name: "menuButtonText", label: "Текст кнопки меню", value: settings.menuButtonText ?? "" }),
+      formField({ name: "menuButtonUrl", label: "URL кнопки меню", type: "url", value: settings.menuButtonUrl ?? "" }),
+    ]),
+    h("div", { className: "form-actions" }, h("button", { type: "submit", className: "btn-primary" }, "💾 Зберегти")),
+  ]);
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const formData = new FormData(form);
+    const payload = { bookingEnabled: formData.has("bookingEnabled") };
+    // Порожнє поле не надсилаємо взагалі: бекенд інакше запише порожній рядок
+    // замість того, щоб лишити поточне значення.
+    for (const [name] of numberFields) {
+      const raw = formData.get(name);
+      if (raw !== "" && raw !== null) payload[name] = Number(raw);
+    }
+    // Бекенд тримає ці поля рядками (`validate.js` → stringValue вимагає string),
+    // тому надсилаємо назад серіалізований JSON. Некоректний JSON не затираємо
+    // мовчки — показуємо помилку і не відправляємо форму.
+    for (const [name, fallback] of [["workingHours", {}], ["bookingRules", []], ["botCommands", []]]) {
+      const raw = String(formData.get(name) ?? "").trim();
+      if (!raw) {
+        payload[name] = JSON.stringify(fallback);
+        continue;
+      }
+      try {
+        payload[name] = JSON.stringify(JSON.parse(raw));
+      } catch {
+        showToast(`Поле «${name}» містить некоректний JSON — виправ і спробуй ще`, "error");
+        return;
+      }
+    }
+    payload.menuButtonText = String(formData.get("menuButtonText") ?? "").trim();
+    payload.menuButtonUrl = String(formData.get("menuButtonUrl") ?? "").trim();
+    const saved = await runAction(() => adminApi("update_settings", payload), "Налаштування збережено", null, { silent: true });
+    if (saved) showToast("Налаштування збережено", "success");
+  });
+
+  return h("div", {}, [toolbar("Налаштування бронювання"), form]);
+}
+
+function renderBotSettings() {
+  const bot = state.data.botSettings || {};
+  const form = h("form", { className: "settings-form" }, [
+    h("div", { className: "form-row" }, [
+      formField({ name: "botUsername", label: "Username бота", value: bot.botUsername ?? "", placeholder: "@my_bot" }),
+      formField({ name: "adminChatIds", label: "Чати адмінів (ID через кому)", value: bot.adminChatIds ?? "" }),
+    ]),
+    h("div", { className: "form-row" }, [
+      formField({ name: "notificationChatIds", label: "Чати сповіщень (ID через кому)", value: bot.notificationChatIds ?? "" }),
+      formField({ name: "dailyReportHour", label: "Година щоденного звіту", type: "number", value: bot.dailyReportHour ?? 21, min: 0, max: 23 }),
+    ]),
+    h("div", { className: "checkboxes" }, [
+      formField({ name: "notifyOnCreate", label: "Сповіщати про створення", type: "checkbox", value: bot.notifyOnCreate }),
+      formField({ name: "notifyOnCancel", label: "Сповіщати про скасування", type: "checkbox", value: bot.notifyOnCancel }),
+      formField({ name: "notifyOnComplete", label: "Сповіщати про завершення", type: "checkbox", value: bot.notifyOnComplete }),
+      formField({ name: "dailyReportEnabled", label: "Щоденний звіт", type: "checkbox", value: bot.dailyReportEnabled }),
+    ]),
+    formField({ name: "reminderTemplate", label: "Шаблон нагадування", type: "textarea", rows: 2, value: bot.reminderTemplate ?? "" }),
+    formField({ name: "bookingTemplate", label: "Шаблон нового бронювання", type: "textarea", rows: 2, value: bot.bookingTemplate ?? "" }),
+    formField({ name: "cancelTemplate", label: "Шаблон скасування", type: "textarea", rows: 2, value: bot.cancelTemplate ?? "" }),
+    h("div", { className: "form-actions" }, [
+      h("button", { type: "submit", className: "btn-primary" }, "💾 Зберегти"),
+      h("button", { type: "button", className: "btn-secondary", onClick: applyBotCommands }, "🔄 Застосувати команди бота"),
+      h("button", { type: "button", className: "btn-secondary", onClick: applyMenuButton }, "🔄 Застосувати кнопку меню"),
+    ]),
+  ]);
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const formData = new FormData(form);
+    const payload = {};
+    for (const name of ["notifyOnCreate", "notifyOnCancel", "notifyOnComplete", "dailyReportEnabled"]) {
+      payload[name] = formData.has(name);
+    }
+    const reportHour = formData.get("dailyReportHour");
+    if (reportHour !== "" && reportHour !== null) payload.dailyReportHour = Number(reportHour);
+    for (const name of ["botUsername", "adminChatIds", "notificationChatIds", "reminderTemplate", "bookingTemplate", "cancelTemplate"]) {
+      payload[name] = String(formData.get(name) ?? "").trim();
+    }
+    const saved = await runAction(() => adminApi("update_bot_settings", payload), "Налаштування бота збережено", null, { silent: true });
+    if (saved) showToast("Налаштування бота збережено", "success");
+  });
+
+  return h("div", {}, [toolbar("Налаштування бота (приватні)"), form]);
+}
+
+/** Налаштування потрібні й вкладці «Бот» — підвантажуємо, якщо їх ще немає. */
+async function ensureSettings() {
+  if (state.data.settings) return state.data.settings;
+  try {
+    await loadSettings();
+  } catch (error) {
+    showToast(`Не вдалося завантажити налаштування: ${error.message}`, "error");
+  }
+  return state.data.settings;
+}
+
+async function applyBotCommands() {
+  const settings = await ensureSettings();
+  const commands = settings?.botCommands;
+  if (!commands) return showToast("Немає команд у settings", "error");
+  await runAction(() => adminApi("set_bot_commands", { commands: parseJson(commands, []) }), "Команди бота оновлено", null);
+}
+
+async function applyMenuButton() {
+  const settings = await ensureSettings();
+  if (!settings) return showToast("Немає налаштувань", "error");
+  await runAction(
+    () => adminApi("set_menu_button", { text: settings.menuButtonText, url: settings.menuButtonUrl }),
+    "Кнопку меню оновлено",
+    null,
+  );
+}
+
+/* ========== Аудит ========== */
+
+function renderAudit() {
+  const audit = toRows(state.data.auditLog);
+  const total = state.data.auditLog?.total ?? audit.length;
+  return h("div", {}, [
+    toolbar(`Аудит (${total})`, h("button", { className: "btn-primary", onClick: () => refreshTab("audit") }, "Оновити")),
+    table(
+      [
+        { label: "Час", render: (a) => formatDateTime(a.$createdAt) },
+        { label: "Актор", className: "font-mono", render: (a) => `${a.actorName ?? "—"} (${a.actorId ?? "—"})` },
+        { label: "Дія", render: (a) => badge(`action-${a.action}`, a.action) },
+        { label: "Сутність", render: (a) => a.entity },
+        { label: "ID", className: "font-mono", render: (a) => a.entityId || "—" },
+        { label: "Деталі", render: (a) => (a.after ? JSON.stringify(a.after).slice(0, 100) : "—") },
+      ],
+      audit,
+      "Записів немає",
+    ),
+  ]);
+}
+
+/* ========== Завантаження даних ========== */
+
+function withClub(params = {}) {
+  return { ...params, clubId: state.clubId };
+}
+
+/* ===== Читання (GET) ===== */
+
+async function loadDashboard() {
+  state.data.dashboard = await adminApi("dashboard", withClub(), "GET");
+}
+async function loadBookings(filters = state.bookingFilters) {
+  state.data.bookings = await adminApi("bookings", withClub(filters), "GET");
+}
+async function loadSeats() {
+  state.data.seats = await adminApi("seats", withClub(), "GET");
+}
+async function loadCategories() {
+  state.data.categories = await adminApi("categories", withClub(), "GET");
+}
+async function loadPrices() {
+  const [prices, packages] = await Promise.all([
+    adminApi("prices", withClub(), "GET"),
+    adminApi("packages", withClub(), "GET"),
+  ]);
+  state.data.prices = prices;
+  state.data.packages = packages;
+}
+async function loadClients() {
+  state.data.clients = await adminApi("clients", withClub(), "GET");
+}
+async function loadInvites() {
+  state.data.invites = await adminApi("invites", withClub(), "GET");
+}
+async function loadSettings() {
+  state.data.settings = await adminApi("settings", withClub(), "GET");
+}
+async function loadBotSettings() {
+  state.data.botSettings = await adminApi("bot_settings", withClub(), "GET");
+}
+async function loadAudit() {
+  state.data.auditLog = await adminApi("audit_log", withClub({ limit: 100 }), "GET");
+}
+
+/** Завантажує вкладку з індикатором і фіксацією помилки у стані. */
+async function loadTab(tab, { silent = false } = {}) {
+  if (!silent) {
+    state.loading = true;
+    render();
+  }
+  try {
+    await tab.load();
+    delete state.errors[tab.id];
+  } catch (error) {
+    state.errors[tab.id] = error.message;
+    if (!silent) showToast(`Не вдалося завантажити «${tab.label}»: ${error.message}`, "error");
+  } finally {
+    state.loading = false;
+    render();
+  }
+}
+
+/** Перемикання вкладки; дані підтягуються лише якщо їх ще немає. */
+function selectTab(tabId, { force = false } = {}) {
+  const tab = tabById(tabId);
+  state.activeTab = tab.id;
+  render();
+  if (force || state.errors[tab.id] || state.data[tab.key] === undefined) loadTab(tab);
+}
+
+/** Перезавантаження конкретної вкладки (після дій у ній). */
+async function refreshTab(tabId) {
+  const tab = tabById(tabId);
+  await loadTab(tab, { silent: true });
+}
+
+/**
+ * Виконує дію, показує тост і оновлює вкладку.
+ * @returns {Promise<boolean>} false, якщо дія впала (помилку вже показано)
+ */
+async function runAction(action, successMessage, refreshTabId, { silent = false } = {}) {
+  try {
+    await action();
+    if (!silent) showToast(successMessage, "success");
+    if (refreshTabId) await refreshTab(refreshTabId);
+    return true;
+  } catch (error) {
+    showToast(error.message, "error");
+    return false;
+  }
+}
+
+/** Початкове завантаження: усі вкладки паралельно, збої не зривають решту. */
+async function loadAll() {
+  state.loading = true;
+  render();
+  const results = await Promise.allSettled(TABS.map((tab) => tab.load().then(() => delete state.errors[tab.id])));
+  results.forEach((result, index) => {
+    if (result.status === "rejected") {
+      state.errors[TABS[index].id] = result.reason?.message ?? String(result.reason);
+    }
+  });
+  state.loading = false;
+  render();
+
+  const failed = TABS.filter((tab) => state.errors[tab.id]);
+  if (failed.length) showToast(`Не завантажились: ${failed.map((tab) => tab.label).join(", ")}`, "error");
+}
+
+/* ========== Автентифікація ========== */
+
+/** Пробує наявну сесію, інакше — обмін Telegram initData на сесію. */
+async function ensureSession() {
+  try {
+    state.user = await getCurrentUser();
+    return true;
+  } catch {
+    /* сесії немає — пробуємо через Telegram */
+  }
+
+  const initData = window.Telegram?.WebApp?.initData;
+  if (!initData) return false;
+
+  try {
+    const auth = await authTelegram({ initData, clubId: state.clubId });
+    if (!auth?.userId || !auth?.token) return false;
+    await createSessionFromToken(auth.userId, auth.token);
+    state.user = await getCurrentUser();
+    return true;
+  } catch (error) {
+    console.warn("[Admin] Авторизація не вдалася:", error);
+    return false;
+  }
+}
+
+function renderAccessDenied() {
+  clear(root);
+  root.append(
+    h("div", { className: "access-denied" }, [
+      h("h1", {}, "🔒 Доступ заборонено"),
+      h("p", {}, "Ця сторінка доступна лише адміністраторам клубу. Відкрий Mini App через бота і натисни /admin."),
+      h("button", { className: "btn-primary", onClick: () => (window.location.href = "./") }, "На головну"),
+    ]),
+  );
+}
+
+async function init() {
+  if (!root) return;
+  // Той самий клуб, що й у Mini App: ?club= → localStorage → типовий.
+  // Без цього адмін іншого клубу отримував би 403 на всіх вкладках.
+  state.clubId = getClubId();
+
+  if (!(await ensureSession())) {
+    renderAccessDenied();
+    return;
+  }
+  // Вантажимо лише активну вкладку; решта — ліниво, при першому відкритті.
+  await loadTab(tabById(state.activeTab));
+}
+
+// Debug-доступ до стану лише в dev-режимі (у продакшн-бандлі гілка відсікається).
+if (import.meta.env?.DEV) window.AdminPanel = { state, adminApi, showToast, loadAll };
+
+init().catch((error) => {
+  console.error("[Admin] Ініціалізація не вдалася:", error);
+  if (root) showToast(error.message, "error");
+});

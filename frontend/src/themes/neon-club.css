@@ -1,0 +1,27 @@
+/**
+ * Приклад теми іншого клубу (?club=neon-club) — демонстрація пери-клубного дизайну.
+ *
+ * Відкрий застосунок з `?club=neon-club` — і побачиш той самий UI у синьо-циановій
+ * палітрі з теплим акцентом. Жодних змін у бандлі чи розмітці.
+ *
+ * Щоб зробити клуб із власним брендом: скопіюй цей файл, зміни значення
+ * змінних і назви клас `club-<id>` — за id, який клуб отримає в URL.
+ */
+
+html.club-neon-club {
+  --background: oklch(14% 0.03 250);
+  --foreground: oklch(96% 0.02 230);
+  --card: oklch(19% 0.04 250);
+  --surface: oklch(19% 0.04 250);
+  --surface-2: oklch(25% 0.05 250);
+  --acid: oklch(80% 0.19 220);
+  --acid-deep: oklch(58% 0.18 225);
+  --signal: oklch(72% 0.28 15);
+  --gold: oklch(85% 0.19 95);
+  --ice: oklch(90% 0.13 190);
+  --muted: oklch(22% 0.04 250);
+  --muted-foreground: oklch(75% 0.04 240);
+  --line: oklch(90% 0.06 240 / 0.16);
+  --line-strong: oklch(90% 0.08 240 / 0.32);
+  --font-display: "Unbounded", "Arial Black", sans-serif;
+}

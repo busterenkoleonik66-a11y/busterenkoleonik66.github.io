@@ -1,0 +1,75 @@
+import { readFileSync } from "node:fs";
+import { defineConfig } from "vite";
+
+/**
+ * Дозволені Host-и для дев-сервера й preview.
+ * Домени тунелів, якими користуємось для тесту в Telegram, плюс будь-які
+ * додаткові зі змінної оточення ALLOWED_HOSTS (через кому).
+ */
+function allowedHosts() {
+  const extra = (process.env.ALLOWED_HOSTS ?? "")
+    .split(",")
+    .map((host) => host.trim())
+    .filter(Boolean);
+  return [
+    ".trycloudflare.com",
+    ".lhr.life",
+    ".localhost.run",
+    ".serveousercontent.com",
+    ".serveo.net",
+    ".pinggy.link",
+    ".ngrok-free.app",
+    ".ngrok.io",
+    ...extra,
+  ];
+}
+
+/**
+ * UI-бандл (app.js) підтягує `styles-BnU6PLaf.css` відносно власного URL.
+ * У збірці він лежить у `assets/`, тому кладемо файл поруч із чанком,
+ * щоб не було 404. У дев-режимі файл віддається з кореня як є.
+ */
+function bundleSiblingCss() {
+  return {
+    name: "cybersfera-bundle-sibling-css",
+    apply: "build",
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: "assets/styles-BnU6PLaf.css",
+        source: readFileSync("styles-BnU6PLaf.css"),
+      });
+    },
+  };
+}
+
+export default defineConfig({
+  root: ".",
+  /**
+   * Відносний base: збірка працює і на корені домену (`<user>.github.io`),
+   * і на підшляху (`<user>.github.io/<repo>/`).
+   */
+  base: "./",
+  plugins: [bundleSiblingCss()],
+  build: {
+    outDir: "dist",
+    emptyOutDir: true,
+    chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      input: {
+        main: "index.html",
+        admin: "admin.html",
+        adminAlias: "admin/index.html",
+        mockMonobank: "mock-monobank.html",
+      },
+    },
+  },
+  server: {
+    port: 4173,
+    allowedHosts: allowedHosts(),
+  },
+  preview: {
+    port: 4173,
+    allowedHosts: allowedHosts(),
+  },
+});

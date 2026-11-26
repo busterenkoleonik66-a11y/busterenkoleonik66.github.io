@@ -1,0 +1,124 @@
+/**
+ * Перетворення рядків Appwrite у стан, який читає UI-бандл.
+ *
+ * Модуль навмисно не торкається DOM: його перевіряє `npm run check`,
+ * зіставляючи поля з довідниками, зашитими в `vendor/app.bundle.js`.
+ *
+ * Контракт бандла (перевірено по його коду):
+ *   booking: { id, code, player, phone, zone, seats[], date "YYYY-MM-DD",
+ *              time "HH:00", hours, total (ГРИВНІ), status, createdAt (ms),
+ *              freeHour?, note? }
+ *   zone   : standard | vip | racing | ps5 | vr | lounge
+ *   status : pending | confirmed | declined | done
+ */
+
+/** slug категорії → zone бандла. */
+const BUNDLE_ZONE_BY_SLUG = {
+  standard: "standard",
+  "pc-comfort": "standard",
+  vip: "vip",
+  "pc-vip": "vip",
+  racing: "racing",
+  ps5: "ps5",
+  playstation: "ps5",
+  vr: "vr",
+  lounge: "lounge",
+};
+
+/** Статус бекенду → статус, який вміє показати бандл. */
+const BUNDLE_STATUS = {
+  pending: "pending",
+  confirmed: "confirmed",
+  active: "confirmed",
+  completed: "done",
+  done: "done",
+  cancelled: "declined",
+  declined: "declined",
+};
+
+/** Довідники бандла — їх звіряє `npm run check` з кодом vendor/app.bundle.js. */
+export const BUNDLE_ZONES = ["standard", "vip", "racing", "ps5", "vr", "lounge"];
+export const BUNDLE_STATUSES = ["pending", "confirmed", "declined", "done"];
+
+/** Копійки → гривні (бандл показує `total` без ділення). */
+function toHryvnias(kopecks) {
+  const value = Number(kopecks);
+  return Number.isFinite(value) ? Math.round(value / 100) : 0;
+}
+
+/** "2026-11-24T19:00:00.000+00:00" → "2026-11-24". */
+function toDateOnly(value) {
+  const text = String(value ?? "");
+  return /^\d{4}-\d{2}-\d{2}/.test(text) ? text.slice(0, 10) : "";
+}
+
+/** Мапа "категорія → zone бандла" за `$id` та `slug`. */
+function buildZoneMap(categories = []) {
+  const map = new Map();
+  for (const category of categories) {
+    const zone = BUNDLE_ZONE_BY_SLUG[String(category.slug ?? "").toLowerCase()];
+    if (!zone) continue;
+    map.set(category.$id, zone);
+    map.set(String(category.slug), zone);
+  }
+  for (const zone of BUNDLE_ZONES) map.set(zone, zone);
+  return map;
+}
+
+/** `seatIds` (JSON-рядок) або `seatId` → масив місць. */
+function toSeats(booking) {
+  try {
+    const parsed = JSON.parse(booking.seatIds || "[]");
+    if (Array.isArray(parsed) && parsed.length) return parsed.map(String);
+  } catch {
+    /* seatIds не JSON — використовуємо seatId */
+  }
+  return booking.seatId ? [String(booking.seatId)] : [];
+}
+
+/**
+ * Один рядок `bookings` → об'єкт бронювання для бандла.
+ *
+ * Назви полів узято з `create-booking`: там телефон — `customerPhone`,
+ * примітка — `comment` (а не `phone`/`note`). Перші варіанти лишаємо для
+ * сумісності зі старими записами.
+ */
+function toBundleBooking(booking, { zoneMap, player, phone }) {
+  const startHour = Number(booking.startHour ?? 0);
+  const result = {
+    id: booking.$id,
+    code: booking.code || "",
+    player: booking.customerName || player,
+    phone: booking.customerPhone || booking.phone || phone || "",
+    zone: zoneMap.get(booking.categoryId) || zoneMap.get(booking.zone) || "standard",
+    seats: toSeats(booking),
+    date: toDateOnly(booking.date),
+    time: `${String(startHour).padStart(2, "0")}:00`,
+    hours: Number(booking.hours ?? 0),
+    total: toHryvnias(booking.totalAmount),
+    status: BUNDLE_STATUS[booking.status] || "pending",
+    createdAt: Date.parse(booking.$createdAt) || Date.now(),
+    freeHour: Boolean(booking.freeHour),
+  };
+  const note = booking.comment || booking.note;
+  if (note) result.note = String(note);
+  return result;
+}
+
+/**
+ * Стан для localStorage (ключ `cybersfera:v1`).
+ * Бандл мерджить ці поля поверх своїх демо-даних.
+ *
+ * @param {{ categories?: object[], bookings?: object[], user?: object, profile?: object }} input
+ */
+export function buildBundleState({ categories = [], bookings = [], user = {}, profile = {} } = {}) {
+  const zoneMap = buildZoneMap(categories);
+  const nick = profile.nick || user?.name || "Гравець";
+  const phone = profile.phone || "";
+
+  return {
+    bookings: bookings.map((booking) => toBundleBooking(booking, { zoneMap, player: nick, phone })),
+    bonus: toHryvnias(profile.balance),
+    nick,
+  };
+}

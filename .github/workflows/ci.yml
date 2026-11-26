@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Static checks (syntax, links, contract, secrets, dead exports)
+        run: npm run check
+
+      - name: Build
+        run: npm run build
+
+      - name: Smoke test the build (HTTP 200 for every asset)
+        run: npm run smoke
+
+      # Гарантія, що в репозиторій не потрапили секрети.
+      # Перевіряємо РЕАЛЬНІ формати ключів, а не слова: файли, які самі
+      # згадують назви ключів (workflow, check.mjs), виключаємо.
+      - name: Scan for secrets
+        working-directory: .
+        run: |
+          set -e
+          echo "Перевіряю на типові формати ключів..."
+          if grep -rInE '(nvapi-[A-Za-z0-9_-]{20,}|[0-9]{9,10}:AA[A-Za-z0-9_-]{33}|sk-[A-Za-z0-9]{32,})' \
+             --exclude-dir=node_modules --exclude-dir=.git --exclude-dir=dist --exclude-dir=.github . ; then
+            echo "::error::Знайдено схожі на секрети рядки"
+            exit 1
+          fi
+          if find . -name '.env' -not -path './node_modules/*' -not -path './.git/*' | grep -q .; then
+            echo "::error::У репозиторії знайдено .env"
+            exit 1
+          fi
+          echo "Секретів не знайдено"

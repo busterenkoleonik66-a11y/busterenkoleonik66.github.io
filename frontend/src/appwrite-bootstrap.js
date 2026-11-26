@@ -1,0 +1,95 @@
+/**
+ * Bootstrap застосунку (підключається з index.html перед app.js):
+ * авторизація Telegram → сесія Appwrite → реальні дані → localStorage.
+ *
+ * Логіка перетворення даних живе в `bundle-state.js` — її перевіряє `npm run check`.
+ */
+
+import { BUNDLE_STATE_KEY, checkConfig } from "./config.js";
+import { getClubId } from "./club.js";
+import {
+  authTelegram,
+  createSessionFromToken,
+  getCurrentUser,
+  listCategories,
+  listMyBookings,
+} from "./appwrite-client.js";
+import { buildBundleState } from "./bundle-state.js";
+
+/** Скільки чекати на мережу, перш ніж стартувати на демо-даних. */
+const BOOTSTRAP_TIMEOUT_MS = 8000;
+
+/* ========== Вхідні параметри ========== */
+
+function queryParam(name) {
+  return new URLSearchParams(window.location.search).get(name) || "";
+}
+
+/** initData з Telegram WebApp; `?tgWebAppData=` — для локальних тестів. */
+function getInitData() {
+  return window.Telegram?.WebApp?.initData || queryParam("tgWebAppData");
+}
+
+function getStartParam() {
+  return window.Telegram?.WebApp?.initDataUnsafe?.start_param || queryParam("start_param");
+}
+
+/* ========== Bootstrap ========== */
+
+/** @returns {Promise<boolean>} true, якщо реальні дані записано в localStorage */
+export async function bootstrap() {
+  if (!checkConfig()) return false;
+
+  const initData = getInitData();
+  if (!initData) {
+    console.warn("[Cybersfera] Немає Telegram initData — демо-режим (дані з бандла).");
+    return false;
+  }
+
+  const clubId = getClubId();
+  try {
+    const auth = await authTelegram({ initData, clubId, startParam: getStartParam() });
+    if (!auth?.userId || !auth?.token) throw new Error("auth-telegram не повернула userId/token");
+
+    await createSessionFromToken(auth.userId, auth.token);
+    const user = await getCurrentUser();
+    console.info("[Cybersfera] Сесія створена:", user.name || user.$id);
+
+    const [categories, bookings] = await Promise.all([
+      listCategories(clubId),
+      listMyBookings(auth.userId),
+    ]);
+
+    const state = buildBundleState({
+      categories: categories.rows,
+      bookings: bookings.rows,
+      user,
+      profile: auth.profile,
+    });
+    localStorage.setItem(BUNDLE_STATE_KEY, JSON.stringify(state));
+    console.info(`[Cybersfera] Стан записано: ${state.bookings.length} бронювань.`);
+    return true;
+  } catch (error) {
+    console.error("[Cybersfera] Bootstrap не вдався, працюємо на демо-даних:", error);
+    return false;
+  }
+}
+
+/* ========== Запуск ========== */
+
+/** Демо-режим не має блокувати роботу сторінки: чекаємо на мережу не довше таймауту. */
+function withTimeout(promise, ms) {
+  let timer;
+  const timeout = new Promise((resolve) => {
+    timer = setTimeout(() => {
+      console.warn("[Cybersfera] Bootstrap перевищив таймаут — працюємо на демо-даних.");
+      resolve(false);
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}
+
+// Запуск: index.html підключає цей модуль перед app.js, тому саме тут
+// готуємо дані. UI (app.js) стартує незалежно й у гіршому разі показує
+// демо-дані з бандла — так було в оригіналі.
+withTimeout(bootstrap(), BOOTSTRAP_TIMEOUT_MS);
