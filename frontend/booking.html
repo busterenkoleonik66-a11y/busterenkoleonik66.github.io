@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no"/>
+  <meta name="theme-color" content="#0d0820"/>
+  <title>Cybersfera.if — Бронювання</title>
+
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230d0820'/%3E%3Ctext x='16' y='22' font-family='sans-serif' font-size='18' font-weight='700' fill='%23a78bfa' text-anchor='middle'%3EC%3C/text%3E%3C/svg%3E"/>
+  <link rel="preconnect" href="https://fonts.googleapis.com"/>
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Manrope:wght@400;500;600;700;800&family=Unbounded:wght@500;700;800;900&display=swap"/>
+
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+
+  <!-- app.css — змінні теми клубу (--acid, --surface, --line…), як в адмінці -->
+  <link rel="stylesheet" href="app.css?v=2026-11-28-1"/>
+  <link rel="stylesheet" href="styles/booking.css?v=2026-11-28-1"/>
+
+  <!--
+    Справжнє бронювання: звертається до серверної функції `api`.
+    UI-бандл (app.js) не робить жодного запиту до бекенду, тому його
+    «бронювання» — лише демонстрація.
+  -->
+  <script type="module" src="src/booking.js"></script>
+</head>
+<body>
+  <div id="app"></div>
+  <noscript>Для бронювання потрібен JavaScript.</noscript>
+</body>
+</html>

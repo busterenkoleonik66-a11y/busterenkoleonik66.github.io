@@ -246,6 +246,45 @@ export async function listMyBookings(userId, { status } = {}) {
   return listRows("bookings", queries);
 }
 
+/** Місця категорії (публічне читання). */
+export async function listSeats(clubId, categoryId) {
+  return listRows("seats", [
+    Query.equal("clubId", clubId),
+    Query.equal("categoryId", categoryId),
+    Query.equal("isActive", true),
+    Query.orderAsc("sortOrder"),
+    Query.limit(200),
+  ]);
+}
+
+/** Ціна категорії (публічне читання). */
+export async function listPrices(clubId) {
+  return listRows("prices", [Query.equal("clubId", clubId), Query.equal("isActive", true), Query.limit(50)]);
+}
+
+/** Зайняті слоти на дату — для показу вільного/зайнятого. */
+export async function listBookedSlots(clubId, date) {
+  return listRows("slots", [
+    Query.equal("clubId", clubId),
+    Query.equal("date", date),
+    Query.limit(500),
+  ]);
+}
+
+/**
+ * Створення бронювання (єдина точка запису — серверна функція).
+ *
+ * Сервер сам визначає клуб (DEFAULT_CLUB_ID), перевіряє ціну, слоти й
+ * конфлікти. Клієнт передає лише вибір користувача; userId сервер бере з
+ * сесії, тому підмінити його неможливо.
+ *
+ * @param {{ categoryId: string, date: string, startHour: number, endHour: number,
+ *           seats: string[], clientRequestId?: string, comment?: string }} params
+ */
+export async function createBooking(params) {
+  return callFunction(API_FUNCTION, params, { path: "create-booking" });
+}
+
 /**
  * Скасування бронювання.
  *

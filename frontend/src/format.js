@@ -5,7 +5,7 @@
  */
 
 /** Двозначне число: 7 → "07". */
-function pad2(value) {
+export function pad2(value) {
   return String(value).padStart(2, "0");
 }
 

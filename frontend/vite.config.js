@@ -58,6 +58,7 @@ export default defineConfig({
     rollupOptions: {
       input: {
         main: "index.html",
+        booking: "booking.html",
         admin: "admin.html",
         adminAlias: "admin/index.html",
         // mock-monobank.html свідомо НЕ збирається: онлайн-оплату вимкнено.
