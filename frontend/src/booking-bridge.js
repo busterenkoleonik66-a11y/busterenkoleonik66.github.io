@@ -240,7 +240,12 @@ function paintCounter(free, total) {
    * випадки.
    */
   const patch = (container) => {
-    const accent = container.querySelector(".text-acid");
+    // Число вільних місць має акцентний колір, але він різний за зонами:
+    // COMFORT — `text-acid`, VIP — `text-gold`. Обидва підтримуємо.
+    const accent =
+      container.querySelector(".text-acid") ||
+      container.querySelector(".text-gold") ||
+      container.querySelector(".text-ice");
     if (accent && /^\d+$/.test(normalizeText(accent.textContent))) {
       accent.textContent = String(free);
     }
@@ -424,6 +429,10 @@ export async function refreshAvailability({ force = false } = {}) {
       const id = labelToSeatId(label);
       if (id) busySeatIds.add(id);
     }
+
+    // ЗБЕРІГАЄМО стан: інакше такт перемальовки бере порожню множину й знімає
+    // щойно намальовані червоні місця (саме через це карта «не фарбувалась»).
+    availability.busySeatIds = busySeatIds;
 
     // Показуємо цифри БАЗИ (сервер), а не кількість плиток на карті.
     // Причина: у клубі 49 місць, але оригінальна карта малює 47 позицій
