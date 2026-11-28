@@ -617,6 +617,27 @@ export function installBookingBridge() {
   if (started) return;
   started = true;
 
+  /*
+   * Діагностика для перевірки наживо: `window.__csDebug()` у консолі показує,
+   * що саме міст знає про зайнятість. Секретів не містить.
+   */
+  try {
+    window.__csDebug = () => ({
+      date: availability.date,
+      startHour: availability.startHour,
+      hours: availability.hours,
+      free: availability.free,
+      total: availability.total,
+      busy: [...availability.busySeatIds],
+      error: availability.error,
+      unverified: availability.unverified,
+      loading: availability.loading,
+      selection: readSelection(),
+    });
+  } catch {
+    /* немає window — не критично */
+  }
+
   /* 1. Клік: блокуємо зайняте місце, перехоплюємо «Підтвердити». */
   document.addEventListener(
     "click",
