@@ -1,16 +1,19 @@
 /**
  * Точка входу адмін-панелі (admin.html).
  *
- * Telegram-оточення тут потрібне для того, щоб отримати initData для авторизації;
- * кнопка "Назад" показується завжди — сторінка одна, і з неї повертаються в бот.
+ * Порядок:
+ *  1. Тема клубу (лише тут, не на клієнтській сторінці).
+ *  2. Telegram-оточення (потрібне для initData).
+ *  3. Форма входу за паролем → лише після успіху завантажується адмінка.
+ *
+ * Так «просто відкрити admin.html» недостатньо для доступу: без пароля й
+ * перевіреного Telegram ID панель навіть не завантажується.
  */
 
 import { initTelegramApp } from "./telegram.js";
-// Тема клубу (CSS + клас на <html>) — ЛИШЕ для адмін-панелі. Сторінка
-// застосунку (index.html) цей модуль не підключає, щоб не втручатись у
-// початковий дизайн.
 import { applyClubThemeWhenReady } from "./club.js";
-import "./admin-app.js";
+import { mountAdmin } from "./admin-login-gate.js";
 
 applyClubThemeWhenReady();
 initTelegramApp({ showBackButton: () => true });
+mountAdmin();

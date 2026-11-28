@@ -1,30 +1,32 @@
 /**
- * Бронювання ВСЕРЕДИНІ оригінального інтерфейсу.
+ * Міст між ОРИГІНАЛЬНИМ інтерфейсом і справжнім backend.
  *
- * Оригінальний бандл малює 4-кроковий екран бронювання, але його кнопка
- * «Підтвердити» лише дописує бронювання в localStorage — жодного запиту до
- * сервера (перевірено: `executions` = 0). Через це бронювання не існувало.
+ * Що робить:
+ *  1. Бере доступність місць із СЕРВЕРА (`availability`) — єдине джерело правди.
+ *     Демо-бронювання, вбудовані в бандл, ігноруються: карта показує лише
+ *     реальні активні бронювання.
+ *  2. Малює зайняті місця червоним (`seat-busy`), вільні — як в оригіналі.
+ *  3. Стежить за realtime-змінами слотів і миттєво перемальовує карту.
+ *  4. Створює СПРАВЖНЄ бронювання на «ПІДТВЕРДИТИ» (статус confirmed ставить
+ *     сервер) і показує анімований екран підтвердження.
+ *  5. На 409 показує «На жаль, це місце щойно забронювали. Обери інше».
  *
- * Тут ми НЕ змінюємо дизайн: перехоплюємо натискання «Підтвердити», читаємо
- * вибір користувача з того, що вже намальовано (підсумок + вибрані місця) і
- * створюємо СПРАВЖНЄ бронювання через функцію `api`. Після успіху оновлюємо
- * стан бандла (`cybersfera:v1`) і перезавантажуємо сторінку — бронь одразу
- * з'являється в «ПРОФІЛЬ», як і задумано оригінальним UI.
- *
- * Зв'язок «місце у бандлі → місце в базі»:
- *   S01…S31 → PKC-01…PKC-31 (COMFORT)
- *   V01…V05 → VIP-01…VIP-05 (VIP)
- *   R01…R04 → RC-01…RC-04   (RACING)
- *   P01…P05 → PS-01…PS-05   (PS5)
- *   X01     → VR-01         (VR)
- *   L01     → LNG-01        (LOUNGE)
+ * Дизайн не змінюється: жодного нового елемента в розмітці бандла, лише
+ * коригування стану існуючих місць і лічильника.
  */
 
-import { createBooking, listCategories } from "./appwrite-client.js";
+import {
+  createBooking,
+  getAvailability,
+  listCategories,
+  subscribeSeatSlots,
+} from "./appwrite-client.js";
 import { BUNDLE_STATE_KEY } from "./config.js";
 import { getClubId } from "./club-id.js";
+import { showBookingSuccess, showSeatTaken, showToast } from "./booking-ui.js";
+import { labelToSeatId, seatIdToLabel } from "./seat-map.js";
 
-/** Назва зони у підсумку → slug категорії в базі. */
+/** Назва зони в підсумку → slug категорії в базі. */
 const ZONE_BY_TITLE = {
   comfort: "pc-comfort",
   vip: "pc-vip",
@@ -34,7 +36,7 @@ const ZONE_BY_TITLE = {
   lounge: "lounge",
 };
 
-/** slug категорії → zone, який розуміє стан бандла. */
+/** slug категорії → zone, який розуміє стан бандла (для «ПРОФІЛЬ»). */
 const BUNDLE_ZONE_BY_SLUG = {
   "pc-comfort": "standard",
   "pc-vip": "vip",
@@ -44,67 +46,34 @@ const BUNDLE_ZONE_BY_SLUG = {
   lounge: "lounge",
 };
 
-/** Префікс місця у бандлі → префікс мітки в базі. */
-const SEAT_PREFIX = {
-  S: "PKC",
-  V: "VIP",
-  R: "RC",
-  P: "PS",
-  X: "VR",
-  L: "LNG",
-};
-
-/** Місяці в родовому відмінку (так їх показує бандл). */
 const MONTHS = {
-  січня: 0,
-  лютого: 1,
-  березня: 2,
-  квітня: 3,
-  травня: 4,
-  червня: 5,
-  липня: 6,
-  серпня: 7,
-  вересня: 8,
-  жовтня: 9,
-  листопада: 10,
-  грудня: 11,
+  січня: 0, лютого: 1, березня: 2, квітня: 3, травня: 4, червня: 5,
+  липня: 6, серпня: 7, вересня: 8, жовтня: 9, листопада: 10, грудня: 11,
 };
 
 const STATE_KEY = BUNDLE_STATE_KEY || "cybersfera:v1";
+const POLL_MS = 20000;
 
-/* ================= читання вибору з інтерфейсу ================= */
+/* ================== читання стану інтерфейсу ================== */
 
-function text(node) {
-  return String(node?.textContent ?? "").replace(/\s+/g, " ").trim();
+function normalizeText(value) {
+  return String(value ?? "").replace(/\s+/g, " ").trim();
 }
 
-/**
- * Рядки блоку «ПІДСУМОК» — саме з них беремо зону, дату й час.
- *
- * Перевірено на живій сторінці: блок іде суцільним текстом
- * (ПІДСУМОК / ЗОНА / COMFORT · Зал 1 / ДАТА / …), тому беремо `innerText`
- * від заголовка, а не шукаємо контейнер — пошук контейнера давав порожній
- * результат і бронювання не створювалось.
- */
+/** Рядки блоку «ПІДСУМОК» (перевірено на живій сторінці). */
 function summaryLines() {
   const all = document.body?.innerText || "";
   const start = all.indexOf("ПІДСУМОК");
   if (start < 0) return [];
-  return all
-    .slice(start)
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .slice(0, 40);
+  return all.slice(start).split("\n").map((line) => line.trim()).filter(Boolean).slice(0, 40);
 }
 
-/** Значення після заголовка («ЗОНА» → «COMFORT · Зал 1»). */
 function afterLabel(lines, label) {
   const index = lines.findIndex((line) => line.toLowerCase() === label.toLowerCase());
   return index >= 0 ? lines[index + 1] ?? "" : "";
 }
 
-/** «сб, 28 листопада» → "2026-11-28" (рік обираємо найближчий майбутній). */
+/** «сб, 28 листопада» → "2026-11-28" (найближча майбутня дата). */
 function parseSummaryDate(raw) {
   const match = /(\d{1,2})\s+([а-яіїєґ]+)/i.exec(raw ?? "");
   if (!match) return "";
@@ -116,26 +85,26 @@ function parseSummaryDate(raw) {
   today.setHours(0, 0, 0, 0);
   for (const yearOffset of [0, 1]) {
     const candidate = new Date(today.getFullYear() + yearOffset, month, day);
-    if (candidate >= today && candidate - today <= 90 * 864e5) {
+    if (candidate >= today && candidate - today <= 120 * 864e5) {
       return `${candidate.getFullYear()}-${String(candidate.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
     }
   }
   return "";
 }
 
-/** «18:00 – 20:00 (2 години)» → { startHour: 18, hours: 2 } */
+/** «18:00 – 20:00 (2 години)» → { startHour, hours }. */
 function parseSummaryTime(raw) {
-  const text_ = String(raw ?? "");
-  const start = /(\d{1,2}):(\d{2})/.exec(text_);
-  const hours = /\((\d+)\s*год/i.exec(text_);
+  const text = String(raw ?? "");
+  const start = /(\d{1,2}):(\d{2})/.exec(text);
+  const hours = /\((\d+)\s*год/i.exec(text);
   return {
     startHour: start ? Number(start[1]) : null,
     hours: hours ? Number(hours[1]) : null,
   };
 }
 
-/** Виділені місця на карті (клас `seat-selected`). */
-function selectedSeats() {
+/** Виділені місця на карті. */
+function selectedSeatIds() {
   return [...document.querySelectorAll("g.seat")]
     .filter((node) => node.classList.contains("seat-selected"))
     .map((node) => {
@@ -145,44 +114,257 @@ function selectedSeats() {
     .filter(Boolean);
 }
 
-/** Поточний вибір користувача в оригінальному екрані. */
+/** Поточний вибір у оригінальному екрані. */
 function readSelection() {
   const lines = summaryLines();
-  const zoneTitle = afterLabel(lines, "ЗОНА").split(/[·•]/)[0].trim().toLowerCase();
-  const date = parseSummaryDate(afterLabel(lines, "ДАТА"));
+  const zoneTitle = normalizeText(afterLabel(lines, "ЗОНА")).split(/[·•]/)[0].trim().toLowerCase();
   const { startHour, hours } = parseSummaryTime(afterLabel(lines, "ЧАС"));
   return {
+    zoneTitle,
     zoneSlug: ZONE_BY_TITLE[zoneTitle] ?? "",
-    date,
+    date: parseSummaryDate(afterLabel(lines, "ДАТА")),
     startHour,
     hours,
-    seats: selectedSeats(),
+    seats: selectedSeatIds(),
   };
 }
 
-/** «S04» → «PKC-04» (мітка в базі). */
-function seatLabelFor(seatId) {
-  const match = /^([A-Z])(\d{1,3})$/i.exec(seatId ?? "");
-  if (!match) return "";
-  const prefix = SEAT_PREFIX[match[1].toUpperCase()];
-  if (!prefix) return "";
-  return `${prefix}-${match[2].padStart(2, "0")}`;
-}
-
-/* ================= створення бронювання ================= */
+/* ================== категорії (кеш) ================== */
 
 let categoryCache = null;
-let busy = false;
 
 async function categoryIdFor(slug) {
+  if (!slug) return "";
   if (!categoryCache) {
-    const { rows } = await listCategories(getClubId());
-    categoryCache = new Map(rows.map((row) => [String(row.slug), row.$id]));
+    try {
+      const { rows } = await listCategories(getClubId());
+      categoryCache = new Map(rows.map((row) => [String(row.slug), row.$id]));
+    } catch {
+      categoryCache = new Map();
+    }
   }
   return categoryCache.get(slug) ?? "";
 }
 
-/** Дописує створену бронь у стан бандла, щоб її побачив «ПРОФІЛЬ». */
+/* ================== малювання карти ================== */
+
+/** Усі місця на карті (id виду S04). */
+function mapSeatNodes() {
+  return [...document.querySelectorAll("g.seat")];
+}
+
+function seatIdOf(node) {
+  const match = /Місце\s+([A-Za-z0-9-]+)/.exec(node.getAttribute("aria-label") || "");
+  return match ? match[1] : "";
+}
+
+/**
+ * Фарбує місця: зайняті — `seat-busy` (червоні, недоступні), решта — як в оригіналі.
+ * @param {Set<string>} busySeatIds
+ */
+function paintSeats(busySeatIds) {
+  let painted = 0;
+  for (const node of mapSeatNodes()) {
+    const id = seatIdOf(node);
+    if (!id) continue;
+
+    const busy = busySeatIds.has(id);
+    const selected = node.classList.contains("seat-selected");
+
+    if (busy && !selected) {
+      node.classList.add("seat-busy");
+      node.setAttribute("aria-label", `Місце ${id}, зайняте`);
+      node.setAttribute("aria-disabled", "true");
+      painted += 1;
+    } else if (!busy && node.classList.contains("seat-busy")) {
+      node.classList.remove("seat-busy");
+      node.removeAttribute("aria-disabled");
+      node.setAttribute("aria-label", `Місце ${id}, ${selected ? "обране" : "вільне"}`);
+    }
+  }
+  return painted;
+}
+
+/**
+ * Оновлює лічильник вільних місць реальними цифрами.
+ *
+ * Патчимо ЛИШЕ елементи, які стосуються доступності, інакше можна зачепити
+ * сторонні лічильники (наприклад «01/02» у слайдері бонусів — це вже
+ * траплялося). Тому працюємо у двох чітко визначених місцях:
+ *
+ *   • екран бронювання: елемент із текстом «N/M вільно»;
+ *   • головна: блок із підписом «вільно зараз» (числа в ньому).
+ *
+ * @returns {boolean} чи щось оновили
+ */
+function paintCounter(free, total) {
+  if (!Number.isFinite(free) || !Number.isFinite(total) || total <= 0) return false;
+
+  /**
+   * Підмінює число вільних і загальну кількість усередині контейнера.
+   *
+   * Тонкість: React розбиває «/36» на ДВА текстові вузли («/» і «36»), а на
+   * екрані бронювання це один вузол («/31 вільно»). Тому обробляємо обидва
+   * випадки.
+   */
+  const patch = (container) => {
+    const accent = container.querySelector(".text-acid");
+    if (accent && /^\d+$/.test(normalizeText(accent.textContent))) {
+      accent.textContent = String(free);
+    }
+
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let textNode = walker.nextNode();
+    while (textNode) {
+      nodes.push(textNode);
+      textNode = walker.nextNode();
+    }
+
+    for (let index = 0; index < nodes.length; index += 1) {
+      const value = nodes[index].nodeValue || "";
+
+      // «/31 вільно» — слеш і число в одному вузлі.
+      if (/\/\s*\d+/.test(value)) {
+        nodes[index].nodeValue = value.replace(/\/\s*\d+/, `/${total}`);
+        return;
+      }
+
+      // «/» окремо, число — у наступному вузлі.
+      const next = nodes[index + 1];
+      if (/\/\s*$/.test(value) && next && /^\s*\d+/.test(next.nodeValue || "")) {
+        nodes[index].nodeValue = value.replace(/\/\s*$/, `/${total}`);
+        next.nodeValue = (next.nodeValue || "").replace(/^\s*\d+/, "");
+        return;
+      }
+    }
+  };
+
+  let patched = false;
+
+  // 1) Екран бронювання: «5/31 вільно».
+  for (const node of document.querySelectorAll("div, span")) {
+    const text = normalizeText(node.textContent);
+    if (!/^\d+\s*\/\s*\d+\s*вільно$/i.test(text)) continue;
+    if (node.children.length > 2) continue;
+    patch(node);
+    patched = true;
+  }
+
+  // 2) Головна: блок із підписом «вільно зараз».
+  const labels = [...document.querySelectorAll("span, div")].filter(
+    (node) => node.children.length === 0 && /вільно\s*зараз/i.test(node.textContent || ""),
+  );
+  for (const label of labels) {
+    const box = label.parentElement;
+    if (!box) continue;
+    patch(box);
+    patched = true;
+  }
+
+  return patched;
+}
+
+/* ================== доступність із сервера ================== */
+
+const availability = {
+  busySeatIds: new Set(),
+  free: 0,
+  total: 0,
+  date: "",
+  startHour: null,
+  hours: null,
+  loading: false,
+  error: "",
+};
+
+let lastKey = "";
+
+/**
+ * Перезапитує доступність і перемальовує карту.
+ * @param {{ force?: boolean }} [options]
+ */
+export async function refreshAvailability({ force = false } = {}) {
+  if (availability.loading) return availability;
+
+  const selection = readSelection();
+  const clubId = getClubId();
+
+  // На екрані бронювання беремо конкретну зону й інтервал; на головній — «зараз».
+  const onBookingScreen = Boolean(selection.zoneSlug);
+  const categoryId = onBookingScreen ? await categoryIdFor(selection.zoneSlug) : "";
+
+  const params = { clubId };
+  if (categoryId) params.categoryId = categoryId;
+  if (onBookingScreen && selection.date) params.date = selection.date;
+  if (onBookingScreen && selection.startHour !== null) {
+    params.startHour = selection.startHour;
+    params.hours = Math.max(1, selection.hours ?? 1);
+  }
+
+  const key = JSON.stringify(params);
+  if (!force && key === lastKey && availability.date) {
+    // Той самий інтервал — лише перемальовуємо (дешево).
+    paintSeats(availability.busySeatIds);
+    paintCounter(availability.free, availability.total);
+    return availability;
+  }
+
+  availability.loading = true;
+  try {
+    const result = await getAvailability(params);
+    const busySeatIds = new Set();
+    for (const label of result.busy ?? []) {
+      const id = labelToSeatId(label);
+      if (id) busySeatIds.add(id);
+    }
+
+    // Рахуємо лише місця, які реально є на карті (інакше цифри не зійдуться).
+    // Множина міток із відповіді — щоб не робити O(n²) і не плутати зони.
+    const knownLabels = new Set([...(result.free ?? []), ...(result.busy ?? [])]);
+    let mappedTotal = 0;
+    let mappedBusy = 0;
+    for (const node of mapSeatNodes()) {
+      const id = seatIdOf(node);
+      if (!id) continue;
+      if (categoryId && !knownLabels.has(seatIdToLabel(id))) continue;
+      mappedTotal += 1;
+      if (busySeatIds.has(id)) mappedBusy += 1;
+    }
+
+    availability.busySeatIds = busySeatIds;
+    if (mappedTotal > 0) {
+      // Екран бронювання: рахуємо лише місця, які реально є на карті.
+      availability.total = mappedTotal;
+      availability.free = Math.max(0, mappedTotal - mappedBusy);
+    } else {
+      // Головна: карти на екрані немає, тому беремо серверні цифри як є.
+      availability.total = Number(result.counts?.total ?? 0);
+      availability.free = Number(result.counts?.free ?? 0);
+    }
+    availability.date = result.date ?? selection.date ?? "";
+    availability.startHour = result.startHour ?? selection.startHour;
+    availability.hours = result.hours ?? selection.hours;
+    availability.error = "";
+    lastKey = key;
+
+    paintSeats(busySeatIds);
+    paintCounter(availability.free, availability.total);
+  } catch (error) {
+    availability.error = error?.message || "Не вдалося отримати доступність";
+    console.warn("[Cybersfera] availability:", availability.error);
+    // Не показуємо помилку як «зайнято»: карта лишається як є.
+  } finally {
+    availability.loading = false;
+  }
+  return availability;
+}
+
+/* ================== створення бронювання ================== */
+
+let busy = false;
+
+/** Дописує бронь у стан бандла, щоб її побачив «ПРОФІЛЬ». */
 function rememberBooking(booking, selection) {
   let state = { bookings: [], bonus: 0, nick: "Гравець" };
   try {
@@ -200,13 +382,13 @@ function rememberBooking(booking, selection) {
       player: booking.customerName || state.nick,
       phone: booking.customerPhone || "",
       zone: BUNDLE_ZONE_BY_SLUG[selection.zoneSlug] ?? "standard",
-      seats: booking.seats ?? selection.seats,
+      seats: booking.seatIds ?? selection.seats,
       date: booking.date ?? selection.date,
-      time: `${String(booking.startHour ?? selection.startHour).padStart(2, "0")}:00`,
+      time: `${String(booking.startHour ?? selection.startHour ?? 0).padStart(2, "0")}:00`,
       hours: Number(booking.hours ?? selection.hours ?? 0),
       total: Math.round(Number(booking.totalAmount ?? 0) / 100),
-      status: "pending",
-      createdAt: Date.parse(booking.$createdAt) || Date.now(),
+      status: "confirmed",
+      createdAt: Date.parse(booking.createdAt) || Date.now(),
     },
     ...state.bookings,
   ];
@@ -227,24 +409,25 @@ async function confirmBooking(event) {
 
   try {
     const selection = readSelection();
+
     if (!selection.seats.length) {
-      window.alert("Обери місце на карті — і натисни «Підтвердити».");
+      showToast("Обери місце на карті — і натисни «Підтвердити»", "error");
       return;
     }
-    if (!selection.zoneSlug || !selection.date || !selection.startHour || !selection.hours) {
-      window.alert("Не вдалося прочитати вибір. Онови сторінку й спробуй ще раз.");
+    if (!selection.zoneSlug || !selection.date || selection.startHour === null) {
+      showToast("Не вдалося прочитати вибір. Онови сторінку й спробуй ще раз", "error");
       return;
     }
 
     const categoryId = await categoryIdFor(selection.zoneSlug);
     if (!categoryId) {
-      window.alert("Ця зона тимчасово недоступна для онлайн-бронювання.");
+      showToast("Ця зона тимчасово недоступна для онлайн-бронювання", "error");
       return;
     }
 
-    const labels = selection.seats.map(seatLabelFor).filter(Boolean);
+    const labels = selection.seats.map(seatIdToLabel).filter(Boolean);
     if (labels.length !== selection.seats.length) {
-      window.alert("Деякі місця недоступні для онлайн-бронювання.");
+      showToast("Деякі місця недоступні для онлайн-бронювання", "error");
       return;
     }
 
@@ -252,7 +435,7 @@ async function confirmBooking(event) {
       categoryId,
       date: selection.date,
       startHour: selection.startHour,
-      hours: selection.hours,
+      hours: Math.max(1, selection.hours ?? 1),
       seats: labels,
       clientRequestId: `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     });
@@ -260,39 +443,119 @@ async function confirmBooking(event) {
     if (!result?.booking) throw new Error("Сервер не повернув бронювання");
 
     rememberBooking(result.booking, selection);
-    window.alert(`Бронювання створено ✅\nКод: ${result.booking.code}\nОплата — на ресепшені.`);
-    window.location.reload();
+    showBookingSuccess(result.booking, {
+      onClose: () => {
+        refreshAvailability({ force: true });
+        // Оновлюємо екран, щоб місце одразу стало червоним.
+        window.location.reload();
+      },
+    });
   } catch (error) {
-    const message = error?.message || "Не вдалося створити бронювання";
-    window.alert(`Бронювання не створено: ${message}`);
+    const code = error?.code || "";
+    if (code === "SLOT_TAKEN" || /409/.test(String(error?.status ?? "")) || /зайняв це місце/.test(error?.message ?? "")) {
+      showSeatTaken();
+      await refreshAvailability({ force: true });
+      return;
+    }
+    if (code === "UNAUTHORIZED" || /Потрібен вхід/.test(error?.message ?? "")) {
+      showToast("Відкрий застосунок через бота — потрібен вхід через Telegram", "error");
+      return;
+    }
+    showToast(`Бронювання не створено: ${error?.message || "невідома помилка"}`, "error");
   } finally {
     busy = false;
   }
 }
 
-/** Кнопка «Підтвердити» в оригінальному екрані. */
+/** Чи це кнопка «Підтвердити» оригінального екрана. */
 function isConfirmButton(target) {
   let node = target instanceof Element ? target : null;
   while (node && node !== document.body) {
     if (node.tagName.toLowerCase() === "button") {
-      return text(node).toLowerCase().startsWith("підтвердити");
+      return normalizeText(node.textContent).toLowerCase().startsWith("підтвердити");
     }
     node = node.parentElement;
   }
   return false;
 }
 
+/** Чи це вибір зайнятого місця (блокуємо). */
+function busySeatTarget(target) {
+  let node = target instanceof Element ? target : null;
+  while (node && node !== document.body) {
+    if (node.tagName.toLowerCase() === "g" && node.classList.contains("seat")) {
+      return node.classList.contains("seat-busy") ? node : null;
+    }
+    node = node.parentElement;
+  }
+  return null;
+}
+
+/* ================== запуск ================== */
+
+let started = false;
+
 /**
- * Вмикає справжнє бронювання в оригінальному інтерфейсі.
+ * Вмикає все: підписку на події, realtime, опитування, перше завантаження.
  * Викликається з index.html (через bootstrap).
  */
 export function installBookingBridge() {
+  if (started) return;
+  started = true;
+
+  /* 1. Клік: блокуємо зайняте місце, перехоплюємо «Підтвердити». */
   document.addEventListener(
     "click",
     (event) => {
-      if (!isConfirmButton(event.target)) return;
-      confirmBooking(event);
+      const busySeat = busySeatTarget(event.target);
+      if (busySeat) {
+        event.preventDefault();
+        event.stopPropagation();
+        event.stopImmediatePropagation();
+        showToast("Це місце зайняте на обраний час — обери інше", "error", 4000);
+        return;
+      }
+      if (isConfirmButton(event.target)) confirmBooking(event);
     },
-    true, // раніше за обробники бандла
+    true,
   );
+
+  /* 2. Перше завантаження + періодичне оновлення (працює завжди). */
+  refreshAvailability({ force: true });
+  window.setInterval(() => {
+    if (document.visibilityState === "visible") refreshAvailability();
+  }, POLL_MS);
+
+  /* 3. Realtime: миттєво, коли хтось забронював або скасував. */
+  subscribeSeatSlots(() => {
+    refreshAvailability({ force: true });
+  }).catch(() => {
+    /* без realtime лишається опитування */
+  });
+
+  /* 4. Перемальовка після перерендерів бандла ( React переписує класи). */
+  let repaintTimer = 0;
+  const scheduleRepaint = () => {
+    window.clearTimeout(repaintTimer);
+    repaintTimer = window.setTimeout(() => {
+      paintSeats(availability.busySeatIds);
+      paintCounter(availability.free, availability.total);
+    }, 60);
+  };
+
+  const root = document.getElementById("root") || document.body;
+  if (typeof MutationObserver === "function") {
+    // Класи місць змінює сам бандл → не зациклюємось: реагуємо лише на
+    // зміни структури/атрибутів, а свою правку робимо після паузи.
+    new MutationObserver((mutations) => {
+      const onlyOurs = mutations.every(
+        (m) => m.type === "attributes" && m.target instanceof Element && m.target.tagName.toLowerCase() === "g",
+      );
+      scheduleRepaint();
+      if (onlyOurs) return;
+      // Змінився вибір дати/часу/зони — перезапитуємо доступність.
+      window.clearTimeout(scheduleRepaint._refetch);
+      scheduleRepaint._refetch = window.setTimeout(() => refreshAvailability(), 350);
+    }).observe(root, { subtree: true, childList: true, attributes: true });
+  }
 }

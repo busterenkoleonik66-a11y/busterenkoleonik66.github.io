@@ -299,13 +299,75 @@ export async function listBookedSlots(clubId, date) {
 }
 
 /**
+ * Доступність місць — ЄДИНЕ ДЖЕРЕЛО ПРАВДИ (серверний маршрут `availability`).
+ *
+ * Головна сторінка й карта місць раніше показували різні цифри: бандл має
+ * вбудовані демо-бронювання й малює зайнятість локально. Тепер обидва екрани
+ * беруть цю відповідь, пораховану з реальних слотів у базі.
+ *
+ * @param {{ clubId?: string, categoryId?: string, date?: string,
+ *           startHour?: number, hours?: number }} params
+ * @returns {Promise<{ total: number, free: string[], busy: string[],
+ *           counts: { total: number, free: number, busy: number },
+ *           date: string, startHour: number, endHour: number }>}
+ */
+export async function getAvailability(params = {}) {
+  return callFunction(API_FUNCTION, params, { path: "availability" });
+}
+
+/** Вхід в адмінку: Telegram initData + пароль. */
+export async function adminLogin({ initData, clubId, password }) {
+  return callFunction(API_FUNCTION, { initData, clubId, password }, { path: "admin-login" });
+}
+
+/** Одноразове створення першого власника (закривається саме після успіху). */
+export async function adminBootstrap({ initData, clubId, password }) {
+  return callFunction(API_FUNCTION, { initData, clubId, password }, { path: "admin-bootstrap" });
+}
+
+/** Чи потрібне початкове налаштування власника. */
+export async function adminBootstrapStatus({ initData, clubId }) {
+  return callFunction(API_FUNCTION, { initData, clubId }, { method: "GET", path: "admin-bootstrap" });
+}
+
+/* ========== Realtime (миттєве оновлення карти місць) ========== */
+
+/**
+ * Підписка на зміни слотів (зайнятість місць) у реальному часі.
+ *
+ * Канал TablesDB: `tablesdb.<db>.tables.<table>.rows`.
+ * Потрібен саме SDK `appwrite` (Realtime працює через WebSocket), тому
+ * імпорт лінивий — якщо SDK недоступний, застосунок тихо переходить на
+ * періодичне опитування сервера (ніколи не вигадуємо стан локально).
+ *
+ * @param {(event: { events: string[], payload: object }) => void} onChange
+ * @returns {Promise<() => void>} функція відписки; безпечна для виклику
+ */
+export async function subscribeSeatSlots(onChange) {
+  try {
+    const { Client } = await import("appwrite");
+    const realtimeClient = new Client()
+      .setEndpoint(endpoint)
+      .setProject(projectId);
+
+    return realtimeClient.subscribe(
+      `tablesdb.${databaseId}.tables.slots.rows`,
+      (event) => onChange(event),
+    );
+  } catch (error) {
+    console.warn("[Cybersfera] Realtime недоступний, працює опитування:", error?.message ?? error);
+    return () => {};
+  }
+}
+
+/**
  * Створення бронювання (єдина точка запису — серверна функція).
  *
  * Сервер сам визначає клуб (DEFAULT_CLUB_ID), перевіряє ціну, слоти й
- * конфлікти. Клієнт передає лише вибір користувача; userId сервер бере з
- * сесії, тому підмінити його неможливо.
+ * конфлікти, і ОДРАЗУ ставить статус `confirmed` (без ручного підтвердження).
+ * Клієнт передає лише вибір користувача; userId сервер бере з сесії.
  *
- * @param {{ categoryId: string, date: string, startHour: number, endHour: number,
+ * @param {{ categoryId: string, date: string, startHour: number, hours: number,
  *           seats: string[], clientRequestId?: string, comment?: string }} params
  */
 export async function createBooking(params) {
