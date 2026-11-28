@@ -46,6 +46,20 @@ const BUNDLE_ZONE_BY_SLUG = {
   lounge: "lounge",
 };
 
+/**
+ * slug категорії → префікс id на карті.
+ * Потрібно, щоб лічильник «N/M вільно» показував цифри ОБРАНОЇ зони
+ * (як в оригінальному дизайні: 31 для COMFORT), а не всього клубу.
+ */
+const ZONE_PREFIX_BY_SLUG = {
+  "pc-comfort": "S",
+  "pc-vip": "V",
+  racing: "R",
+  playstation: "P",
+  vr: "X",
+  lounge: "L",
+};
+
 const MONTHS = {
   січня: 0, лютого: 1, березня: 2, квітня: 3, травня: 4, червня: 5,
   липня: 6, серпня: 7, вересня: 8, жовтня: 9, листопада: 10, грудня: 11,
@@ -151,6 +165,24 @@ async function categoryIdFor(slug) {
 /** Усі місця на карті (id виду S04). */
 function mapSeatNodes() {
   return [...document.querySelectorAll("g.seat")];
+}
+
+/**
+ * Рахує місця на карті — за потреби лише в межах однієї зони.
+ * @param {string} [prefix] префікс id на карті ("S", "V", …)
+ * @returns {{ total: number, busy: number }}
+ */
+function countMappedSeats(prefix) {
+  let total = 0;
+  let busy = 0;
+  for (const node of mapSeatNodes()) {
+    const id = seatIdOf(node);
+    if (!id) continue;
+    if (prefix && !id.startsWith(prefix)) continue;
+    total += 1;
+    if (availability.busySeatIds.has(id)) busy += 1;
+  }
+  return { total, busy };
 }
 
 function seatIdOf(node) {
@@ -319,26 +351,17 @@ export async function refreshAvailability({ force = false } = {}) {
       if (id) busySeatIds.add(id);
     }
 
-    // Рахуємо лише місця, які реально є на карті (інакше цифри не зійдуться).
-    // Множина міток із відповіді — щоб не робити O(n²) і не плутати зони.
-    const knownLabels = new Set([...(result.free ?? []), ...(result.busy ?? [])]);
-    let mappedTotal = 0;
-    let mappedBusy = 0;
-    for (const node of mapSeatNodes()) {
-      const id = seatIdOf(node);
-      if (!id) continue;
-      if (categoryId && !knownLabels.has(seatIdToLabel(id))) continue;
-      mappedTotal += 1;
-      if (busySeatIds.has(id)) mappedBusy += 1;
-    }
+    // Рахуємо лише місця, які реально є на карті. На екрані бронювання —
+    // у межах обраної зони (як в оригінальному дизайні), на головній — усі.
+    const prefix = categoryId ? ZONE_PREFIX_BY_SLUG[selection.zoneSlug] : "";
+    const mapped = countMappedSeats(prefix);
 
     availability.busySeatIds = busySeatIds;
-    if (mappedTotal > 0) {
-      // Екран бронювання: рахуємо лише місця, які реально є на карті.
-      availability.total = mappedTotal;
-      availability.free = Math.max(0, mappedTotal - mappedBusy);
+    if (mapped.total > 0) {
+      availability.total = mapped.total;
+      availability.free = Math.max(0, mapped.total - mapped.busy);
     } else {
-      // Головна: карти на екрані немає, тому беремо серверні цифри як є.
+      // Карти на екрані немає (головна) — беремо серверні цифри як є.
       availability.total = Number(result.counts?.total ?? 0);
       availability.free = Number(result.counts?.free ?? 0);
     }
@@ -539,6 +562,15 @@ export function installBookingBridge() {
     window.clearTimeout(repaintTimer);
     repaintTimer = window.setTimeout(() => {
       paintSeats(availability.busySeatIds);
+      // Лічильник перераховуємо з DOM: екран міг змінитися (головна ↔ бронь),
+      // тому кешовані цифри тут не годяться.
+      const selection = readSelection();
+      const prefix = selection.zoneSlug ? ZONE_PREFIX_BY_SLUG[selection.zoneSlug] : "";
+      const mapped = countMappedSeats(prefix);
+      if (mapped.total > 0) {
+        availability.total = mapped.total;
+        availability.free = Math.max(0, mapped.total - mapped.busy);
+      }
       paintCounter(availability.free, availability.total);
     }, 60);
   };
