@@ -57,8 +57,15 @@ function requireAppwriteConfig(env) {
     apply: "build",
     buildStart() {
       if (env.VITE_APPWRITE_PROJECT_ID) return;
-      if (process.env.ALLOW_EMPTY_APPWRITE === "1") {
-        this.warn("Збірка без VITE_APPWRITE_PROJECT_ID — демо-режим (ALLOW_EMPTY_APPWRITE=1)");
+      // У CI збірка лише перевіряє цілісність коду; продакшн-бандл збирається
+      // локально з .env. GitHub Actions виставляє CI=true, тому в CI не падаємо.
+      // ALLOW_EMPTY_APPWRITE=1 — той самий режим для ручної демо-збірки.
+      const allowEmpty = process.env.ALLOW_EMPTY_APPWRITE === "1" || process.env.CI === "true";
+      if (allowEmpty) {
+        this.warn(
+          "Збірка без VITE_APPWRITE_PROJECT_ID (CI/демо): бандл не працюватиме з Appwrite. " +
+            "Продакшн-збірка робиться локально з .env.",
+        );
         return;
       }
       this.error(
