@@ -357,6 +357,7 @@ const availability = {
   /** true = дані з сервера ще не підтверджені (показувати «вільне» небезпечно). */
   unverified: false,
   warnedAt: 0,
+  pending: false,
 };
 
 /**
@@ -385,7 +386,12 @@ let lastKey = "";
  * @param {{ force?: boolean }} [options]
  */
 export async function refreshAvailability({ force = false } = {}) {
-  if (availability.loading) return availability;
+  if (availability.loading) {
+    // Запит уже в польоті. Раніше новий просто відкидався — через це зміна
+    // дати/часу могла не застосуватись. Тепер запам'ятовуємо потребу.
+    availability.pending = true;
+    return availability;
+  }
 
   const selection = readSelection();
   const clubId = getClubId();
@@ -460,6 +466,10 @@ export async function refreshAvailability({ force = false } = {}) {
     }
   } finally {
     availability.loading = false;
+    if (availability.pending) {
+      availability.pending = false;
+      window.setTimeout(() => refreshAvailability({ force: true }), 0);
+    }
   }
   return availability;
 }
@@ -629,6 +639,29 @@ export function installBookingBridge() {
   window.setInterval(() => {
     if (document.visibilityState === "visible") refreshAvailability();
   }, POLL_MS);
+
+  /*
+   * 3. Такт синхронізації карти.
+   *
+   * Навіщо окремо: React перемальовує карту зі СВОЇМИ демо-бронюваннями
+   * (червоні місця) і демо-цифрами. Після кожного перерендеру наші позначки
+   * зникають. Раніше перемальовка залежала від запиту, а запит відкидався,
+   * поки попередній «у польоті» — і карта залишалась червоною.
+   *
+   * Тепер раз на секунду звіряємо DOM із підтвердженим станом сервера:
+   * дешево (кілька десятків вузлів) і гарантовано самовідновлюється.
+   */
+  window.setInterval(() => {
+    if (document.visibilityState !== "visible") return;
+    if (availability.unverified) {
+      clearFakeBusy();
+      paintCounterUnavailable();
+      return;
+    }
+    if (!availability.date) return; // сервер ще не відповів — не вигадуємо
+    paintSeats(availability.busySeatIds);
+    paintCounter(availability.free, availability.total);
+  }, 1000);
 
   /* 3. Realtime: миттєво, коли хтось забронював або скасував. */
   subscribeSeatSlots(() => {
