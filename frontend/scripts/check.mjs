@@ -100,8 +100,12 @@ for (const page of PAGES) {
     check(`${page} → ${clean}`, existsSync(resolve(dirname(rel(page)), clean)));
   }
 }
-check("index.html підключає оригінальний UI-бандл (app.js)", read("index.html").includes("src=\"app.js"));
-check("index.html підключає bootstrap", read("index.html").includes("src/appwrite-bootstrap.js"));
+// Запуск іде через boot.js: він спершу готує РЕАЛЬНІ дані (bootstrap), а потім
+// завантажує оригінальний UI-бандл. Прямих тегів app.js/bootstrap в index.html
+// більше немає — інакше бандл стартував би з демо-станом.
+check("index.html підключає точку запуску boot.js", read("index.html").includes("src/boot.js"));
+check("boot.js готує дані перед UI", read("src/boot.js").includes("bootstrapOnce"));
+check("boot.js запускає оригінальний UI-бандл", read("src/boot.js").includes("app.js"));
 
 /* ===== 3. Контракт із legacy-бандлом ===== */
 
