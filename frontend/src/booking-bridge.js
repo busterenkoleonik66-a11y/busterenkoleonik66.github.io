@@ -297,6 +297,52 @@ function paintCounter(free, total) {
   return patched;
 }
 
+/**
+ * Показує «—» замість цифр, яких сервер не підтвердив.
+ *
+ * Вимога: якщо доступність не завантажилась — не показувати фальшиве число
+ * (у бандлі це статичні «19/36»). Дизайн не змінюємо: підмінюємо лише текст.
+ */
+function paintCounterUnavailable() {
+  const patch = (container) => {
+    const accent = container.querySelector(".text-acid");
+    if (accent) accent.textContent = "—";
+
+    const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let textNode = walker.nextNode();
+    while (textNode) {
+      nodes.push(textNode);
+      textNode = walker.nextNode();
+    }
+    for (let index = 0; index < nodes.length; index += 1) {
+      const value = nodes[index].nodeValue || "";
+      if (/\/\s*\d+/.test(value)) {
+        nodes[index].nodeValue = value.replace(/\/\s*\d+/, "/—");
+        return;
+      }
+      const next = nodes[index + 1];
+      if (/\/\s*$/.test(value) && next && /^\s*\d+/.test(next.nodeValue || "")) {
+        nodes[index].nodeValue = value.replace(/\/\s*$/, "/—");
+        next.nodeValue = (next.nodeValue || "").replace(/^\s*\d+/, "");
+        return;
+      }
+    }
+  };
+
+  for (const node of document.querySelectorAll("div, span")) {
+    const text = normalizeText(node.textContent);
+    if (!/^\d+\s*\/\s*\d+\s*вільно$/i.test(text)) continue;
+    if (node.children.length > 2) continue;
+    patch(node);
+  }
+  for (const label of [...document.querySelectorAll("span, div")]) {
+    if (label.children.length !== 0) continue;
+    if (!/вільно\s*зараз/i.test(label.textContent || "")) continue;
+    if (label.parentElement) patch(label.parentElement);
+  }
+}
+
 /* ================== доступність із сервера ================== */
 
 const availability = {
@@ -406,6 +452,7 @@ export async function refreshAvailability({ force = false } = {}) {
      * користувачу правду: зайнятість не завантажилась.
      */
     clearFakeBusy();
+    paintCounterUnavailable();
     availability.unverified = true;
     if (!availability.warnedAt || Date.now() - availability.warnedAt > 30000) {
       availability.warnedAt = Date.now();
@@ -599,6 +646,7 @@ export function installBookingBridge() {
         // Сервер не підтвердив стан — React міг повернути демо-позначки.
         // Знімаємо їх і не показуємо жодних цифр, яких не підтверджено.
         clearFakeBusy();
+        paintCounterUnavailable();
         return;
       }
 
