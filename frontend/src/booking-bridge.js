@@ -78,15 +78,24 @@ function text(node) {
   return String(node?.textContent ?? "").replace(/\s+/g, " ").trim();
 }
 
-/** Рядки блоку «ПІДСУМОК» — саме з них беремо зону, дату й час. */
+/**
+ * Рядки блоку «ПІДСУМОК» — саме з них беремо зону, дату й час.
+ *
+ * Перевірено на живій сторінці: блок іде суцільним текстом
+ * (ПІДСУМОК / ЗОНА / COMFORT · Зал 1 / ДАТА / …), тому беремо `innerText`
+ * від заголовка, а не шукаємо контейнер — пошук контейнера давав порожній
+ * результат і бронювання не створювалось.
+ */
 function summaryLines() {
-  const nodes = [...document.querySelectorAll("div, section, dl")];
-  const block = nodes.find((node) => /ПІДСУМОК/.test(text(node)) && node.querySelectorAll("div, p, span").length > 0);
-  const root = block ?? document.body;
-  return text(root)
-    .split(/\n|(?<=\d)\s{2,}/)
+  const all = document.body?.innerText || "";
+  const start = all.indexOf("ПІДСУМОК");
+  if (start < 0) return [];
+  return all
+    .slice(start)
+    .split("\n")
     .map((line) => line.trim())
-    .filter(Boolean);
+    .filter(Boolean)
+    .slice(0, 40);
 }
 
 /** Значення після заголовка («ЗОНА» → «COMFORT · Зал 1»). */
