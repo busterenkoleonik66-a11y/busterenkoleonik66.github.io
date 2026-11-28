@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv } from "vite";
 
 /**
  * Дозволені Host-и для дев-сервера й preview.
@@ -25,7 +25,7 @@ function allowedHosts() {
 }
 
 /**
- * UI-бандл (app.js) підтягує `styles-BnU6PLaf.css` відносно власного URL.
+ * UI-бандл (app.js) підтягує `styles-BnU6PLAF.css` відносно власного URL.
  * У збірці він лежить у `assets/`, тому кладемо файл поруч із чанком,
  * щоб не було 404. У дев-режимі файл віддається з кореня як є.
  */
@@ -36,43 +36,74 @@ function bundleSiblingCss() {
     generateBundle() {
       this.emitFile({
         type: "asset",
-        fileName: "assets/styles-BnU6PLaf.css",
-        source: readFileSync("styles-BnU6PLaf.css"),
+        fileName: "assets/styles-BnU6PLAF.css",
+        source: readFileSync("styles-BnU6PLAF.css"),
       });
     },
   };
 }
 
-export default defineConfig({
-  root: ".",
-  /**
-   * Відносний base: збірка працює і на корені домену (`<user>.github.io`),
-   * і на підшляху (`<user>.github.io/<repo>/`).
-   */
-  base: "./",
-  plugins: [bundleSiblingCss()],
-  build: {
-    outDir: "dist",
-    emptyOutDir: true,
-    chunkSizeWarningLimit: 900,
-    rollupOptions: {
-      input: {
-        main: "index.html",
-        booking: "booking.html",
-        admin: "admin.html",
-        adminAlias: "admin/index.html",
-        // mock-monobank.html свідомо НЕ збирається: онлайн-оплату вимкнено.
-        // Файл лежить у проєкті, щоб інтеграцію можна було повернути —
-        // тоді достатньо додати рядок: mockMonobank: "mock-monobank.html",
+/**
+ * Не дає зібрати бандл без конфігурації Appwrite.
+ *
+ * Якщо projectId порожній, у бандл потрапляє `projectId: ""`, браузерні
+ * запити до Appwrite отримують 403 БЕЗ CORS-заголовків, і користувач бачить
+ * «Failed to fetch» — саме так зламався Telegram Mini App. Для свідомої
+ * демо-збірки без бекенду є прапорець ALLOW_EMPTY_APPWRITE=1.
+ */
+function requireAppwriteConfig(env) {
+  return {
+    name: "cybersfera-require-appwrite-config",
+    apply: "build",
+    buildStart() {
+      if (env.VITE_APPWRITE_PROJECT_ID) return;
+      if (process.env.ALLOW_EMPTY_APPWRITE === "1") {
+        this.warn("Збірка без VITE_APPWRITE_PROJECT_ID — демо-режим (ALLOW_EMPTY_APPWRITE=1)");
+        return;
+      }
+      this.error(
+        "Немає VITE_APPWRITE_PROJECT_ID: бандл збереться без projectId, і застосунок отримає " +
+          "«Failed to fetch». Створи .env (див. .env.example) або збери з ALLOW_EMPTY_APPWRITE=1.",
+      );
+    },
+  };
+}
+
+export default defineConfig(({ mode }) => {
+  // loadEnv читає .env з кореня проєкту; третій аргумент "" = без префікса VITE_.
+  const env = loadEnv(mode, process.cwd(), "");
+
+  return {
+    root: ".",
+    /**
+     * Відносний base: збірка працює і на корені домену (`<user>.github.io`),
+     * і на підшляху (`<user>.github.io/<repo>/`).
+     */
+    base: "./",
+    plugins: [bundleSiblingCss(), requireAppwriteConfig(env)],
+    build: {
+      outDir: "dist",
+      emptyOutDir: true,
+      chunkSizeWarningLimit: 900,
+      rollupOptions: {
+        input: {
+          main: "index.html",
+          booking: "booking.html",
+          admin: "admin.html",
+          adminAlias: "admin/index.html",
+          // mock-monobank.html свідомо НЕ збирається: онлайн-оплату вимкнено.
+          // Файл лежить у проєкті, щоб інтеграцію можна було повернути —
+          // тоді достатньо додати рядок: mockMonobank: "mock-monobank.html",
+        },
       },
     },
-  },
-  server: {
-    port: 4173,
-    allowedHosts: allowedHosts(),
-  },
-  preview: {
-    port: 4173,
-    allowedHosts: allowedHosts(),
-  },
+    server: {
+      port: 4173,
+      allowedHosts: allowedHosts(),
+    },
+    preview: {
+      port: 4173,
+      allowedHosts: allowedHosts(),
+    },
+  };
 });

@@ -35,7 +35,15 @@ jobs:
         run: npm run check
 
       - name: Build
+        # CI перевіряє цілісність збірки, а не деплой: продакшн-збірка
+        # робиться локально з .env (там є VITE_APPWRITE_PROJECT_ID).
+        # Без цього прапорця збірка навмисно падає, бо бандл без projectId
+        # дає «Failed to fetch» у Telegram. Щоб CI збирав «як прод» —
+        # додай secrets VITE_APPWRITE_PROJECT_ID/VITE_APPWRITE_ENDPOINT і
+        # прибери ALLOW_EMPTY_APPWRITE.
         run: npm run build
+        env:
+          ALLOW_EMPTY_APPWRITE: "1"
 
       - name: Smoke test the build (HTTP 200 for every asset)
         run: npm run smoke
