@@ -621,6 +621,7 @@ export function installBookingBridge() {
    * Діагностика для перевірки наживо: `window.__csDebug()` у консолі показує,
    * що саме міст знає про зайнятість. Секретів не містить.
    */
+  console.info("[Cybersfera] міст зайнятості встановлено");
   try {
     window.__csDebug = () => ({
       date: availability.date,
