@@ -25,10 +25,16 @@ function allowedHosts() {
 }
 
 /**
- * UI-бандл (app.js) підтягує `styles-BnU6PLAF.css` відносно власного URL.
- * У збірці він лежить у `assets/`, тому кладемо файл поруч із чанком,
- * щоб не було 404. У дев-режимі файл віддається з кореня як є.
+ * Точна назва CSS-файлу, який UI-бандл підтягує через
+ * `new URL("styles-BnU6PLaf.css", import.meta.url)`.
+ *
+ * ВАЖЛИВО: регістр має значення. На Linux (GitHub Actions, GitHub Pages)
+ * `styles-BnU6PLAF.css` і `styles-BnU6PLaf.css` — різні файли. Через
+ * розбіжність у регістрі збірка в CI падала з ENOENT, а на Pages файл
+ * віддавався 404.
  */
+const SIBLING_CSS = "styles-BnU6PLaf.css";
+
 function bundleSiblingCss() {
   return {
     name: "cybersfera-bundle-sibling-css",
@@ -36,8 +42,8 @@ function bundleSiblingCss() {
     generateBundle() {
       this.emitFile({
         type: "asset",
-        fileName: "assets/styles-BnU6PLAF.css",
-        source: readFileSync("styles-BnU6PLAF.css"),
+        fileName: `assets/${SIBLING_CSS}`,
+        source: readFileSync(SIBLING_CSS),
       });
     },
   };
