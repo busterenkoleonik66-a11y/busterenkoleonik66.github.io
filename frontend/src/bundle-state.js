@@ -65,15 +65,31 @@ function buildZoneMap(categories = []) {
   return map;
 }
 
-/** `seatIds` (JSON-рядок) або `seatId` → масив місць. */
+import { labelToSeatId } from "./seat-map.js";
+
+/**
+ * `seatIds` (JSON-рядок) або `seatId` → масив місць У ФОРМАТІ КАРТИ.
+ *
+ * Бандл малює місця з id `S01`, `V03`, `R01`, `P01`, `X01`, `L01`, а в базі
+ * мітки інші — `PKC-01`, `VIP-03`, `RC-01`, `PS-01`, `VR-01`, `LNG-01`.
+ * Без перетворення бандл не знаходить збігів і НІКОЛИ не фарбує зайняте
+ * місце (саме через це карта не показувала реальні бронювання).
+ */
 function toSeats(booking) {
+  let raw = [];
   try {
     const parsed = JSON.parse(booking.seatIds || "[]");
-    if (Array.isArray(parsed) && parsed.length) return parsed.map(String);
+    if (Array.isArray(parsed) && parsed.length) raw = parsed.map(String);
   } catch {
     /* seatIds не JSON — використовуємо seatId */
   }
-  return booking.seatId ? [String(booking.seatId)] : [];
+  if (!raw.length && booking.seatId) raw = [String(booking.seatId)];
+
+  return raw.map((value) => {
+    // Вже у форматі карти (напр. "V03") — лишаємо як є.
+    if (/^[A-Z]\d{2}$/.test(value)) return value;
+    return labelToSeatId(value) || value;
+  });
 }
 
 /**

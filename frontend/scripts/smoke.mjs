@@ -105,10 +105,16 @@ try {
   // в ньому справді зашитий ключ стану, який читає bootstrap.
   const indexHtml = pagesHtml.find((item) => item.page === "index.html").html;
   const entry = indexHtml.match(/src="(\.?\/?assets\/main-[^"]+)"/)?.[1];
-  check("index.html підключає UI-бандл", Boolean(entry));
+  check("index.html підключає точку запуску", Boolean(entry));
   if (entry) {
-    const bundle = await (await fetch(new URL(entry, `${origin}/`))).text();
-    check("UI-бандл містить ключ стану", bundle.includes("cybersfera:v1"));
+    const boot = await (await fetch(new URL(entry, `${origin}/`))).text();
+    // Точка запуску тепер окремий чанк (boot), а UI-бандл вантажиться динамічно.
+    const bundleChunk = boot.match(/import\("\.\/(app-[A-Za-z0-9_-]+\.js)"\)/)?.[1];
+    check("точка запуску динамічно вантажить UI-бандл", Boolean(bundleChunk));
+    if (bundleChunk) {
+      const bundle = await (await fetch(new URL(`assets/${bundleChunk}`, `${origin}/`))).text();
+      check("UI-бандл містить ключ стану", bundle.includes("cybersfera:v1"));
+    }
   }
 
   for (const { page, html } of pagesHtml) {
