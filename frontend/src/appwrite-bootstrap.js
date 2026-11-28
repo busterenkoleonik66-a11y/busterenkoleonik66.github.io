@@ -6,7 +6,7 @@
  */
 
 import { BUNDLE_STATE_KEY, checkConfig } from "./config.js";
-import { getClubId } from "./club.js";
+import { getClubId } from "./club-id.js";
 import {
   authTelegram,
   createSessionFromToken,

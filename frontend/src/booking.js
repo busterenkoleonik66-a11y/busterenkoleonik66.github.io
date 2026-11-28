@@ -14,7 +14,7 @@
 
 import { h, clear } from "./dom.js";
 import { formatMoney, pad2, formatDateTime } from "./format.js";
-import { getClubId } from "./club.js";
+import { getClubId } from "./club-id.js";
 import { initTelegramApp } from "./telegram.js";
 import {
   authTelegram,
