@@ -25,7 +25,13 @@ const client = new Client().setEndpoint(endpoint).setProject(projectId);
 /** Сесія Appwrite у цьому браузері (створюється з custom token бота). */
 const account = new Account(client);
 
-const TABLESDB_BASE = `${endpoint}/databases/${databaseId}/tables`;
+/**
+ * База для TablesDB.
+ *
+ * Шлях саме `/tablesdb/...` — це перевірено запитами: старий
+ * `/databases/{db}/tables` віддає 404, і всі читання/записи падали.
+ */
+const TABLESDB_BASE = `${endpoint}/tablesdb/${databaseId}/tables`;
 
 /**
  * Заголовки для прямих fetch-запитів до API.
@@ -103,14 +109,35 @@ async function listRows(tableId, queries = []) {
 }
 
 /**
- * Будівник запитів Appwrite (підмножина, яку реально використовує застосунок).
- * Повний набір операторів легко додати за потреби.
+ * Будівник запитів Appwrite.
+ *
+ * Формат — JSON-об'єкти (нова схема TablesDB), наприклад
+ * `{"method":"equal","attribute":"clubId","values":["if01"]}`.
+ * Старий рядковий формат `equal("attr","value")` сервер відхиляє з
+ * «Invalid query: Syntax error» — це перевірено запитами.
  */
+function q(method, values, attribute) {
+  const query = { method };
+  if (attribute) query.attribute = attribute;
+  if (values !== undefined) query.values = values;
+  return JSON.stringify(query);
+}
+
 const Query = {
-  equal: (attribute, value) => `equal("${attribute}",${JSON.stringify(value)})`,
-  orderAsc: (attribute) => `orderAsc("${attribute}")`,
-  orderDesc: (attribute) => `orderDesc("${attribute}")`,
-  limit: (value) => `limit(${value})`,
+  equal: (attribute, value) => q("equal", [value], attribute),
+  notEqual: (attribute, value) => q("notEqual", [value], attribute),
+  lessThan: (attribute, value) => q("lessThan", [value], attribute),
+  lessThanEqual: (attribute, value) => q("lessThanEqual", [value], attribute),
+  greaterThan: (attribute, value) => q("greaterThan", [value], attribute),
+  greaterThanEqual: (attribute, value) => q("greaterThanEqual", [value], attribute),
+  isNull: (attribute) => q("isNull", undefined, attribute),
+  isNotNull: (attribute) => q("isNotNull", undefined, attribute),
+  startsWith: (attribute, value) => q("startsWith", [value], attribute),
+  endsWith: (attribute, value) => q("endsWith", [value], attribute),
+  orderAsc: (attribute) => q("orderAsc", undefined, attribute),
+  orderDesc: (attribute) => q("orderDesc", undefined, attribute),
+  limit: (value) => q("limit", [value]),
+  offset: (value) => q("offset", [value]),
 };
 
 /* ========== Appwrite Functions ========== */

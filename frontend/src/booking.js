@@ -38,6 +38,9 @@ const root = document.getElementById("app");
 const state = {
   clubId: getClubId(),
   user: null,
+  /** Причина, чому вхід не вдався (показуємо користувачу замість заглушки). */
+  authError: "",
+  tgInfo: null,
   categories: [],
   prices: new Map(),
   seats: new Map(),
@@ -98,22 +101,42 @@ async function ensureSession() {
     /* сесії немає — авторизуємось через Telegram */
   }
 
-  const initData = window.Telegram?.WebApp?.initData || "";
+  const tg = window.Telegram?.WebApp;
+  const initData = tg?.initData || "";
+  state.tgInfo = {
+    hasTelegram: Boolean(tg),
+    hasInitData: Boolean(initData),
+    initDataLength: initData.length,
+    platform: tg?.platform ?? "(немає)",
+    version: tg?.version ?? "(немає)",
+  };
+
   if (!initData) {
-    console.warn("[booking] немає Telegram initData");
+    state.authError = tg
+      ? "Telegram відкрився, але не передав initData. Відкрий застосунок кнопкою бота (Menu Button або /start), а не як звичайне посилання."
+      : "Сторінка відкрита поза Telegram. Відкрий її через бота @pcclubtestleobot.";
     return false;
   }
 
-  const auth = await authTelegram({ initData, clubId: state.clubId });
-  if (!auth?.userId || !auth?.token) throw new Error("auth не повернула токен");
-  await createSessionFromToken(auth.userId, auth.token);
-  state.user = await getCurrentUser();
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ userId: auth.userId }));
-  } catch {
-    /* приватний режим */
+    const auth = await authTelegram({ initData, clubId: state.clubId });
+    if (!auth?.userId || !auth?.token) {
+      throw new Error("auth-telegram не повернула userId/token");
+    }
+    await createSessionFromToken(auth.userId, auth.token);
+    state.user = await getCurrentUser();
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ userId: auth.userId }));
+    } catch {
+      /* приватний режим */
+    }
+    return true;
+  } catch (error) {
+    // Показуємо РЕАЛЬНУ причину, а не загальне «немає входу».
+    state.authError = `Не вдалося авторизуватися: ${error?.message ?? error}`;
+    console.error("[booking] auth failed:", error);
+    return false;
   }
-  return true;
 }
 
 /* ---------- дані ---------- */
@@ -170,11 +193,32 @@ function render() {
   clear(root);
 
   if (!state.user) {
+    const info = state.tgInfo;
     root.append(
       h("div", { className: "gate" }, [
         h("h1", {}, "Cybersfera"),
-        h("p", {}, "Відкрий цю сторінку з Telegram — потрібен вхід через бота."),
-        h("p", { className: "muted" }, `Бот: @pcclubtestleobot · клуб ${state.clubId}`),
+        h("p", { className: "gate-error" }, state.authError || "Потрібен вхід через Telegram."),
+        h(
+          "button",
+          {
+            className: "primary",
+            onClick: () => {
+              state.authError = "";
+              start();
+            },
+          },
+          "Спробувати ще раз",
+        ),
+        info
+          ? h("dl", { className: "diag" }, [
+              h("div", { className: "row" }, [h("dt", {}, "Telegram"), h("dd", {}, info.hasTelegram ? "є" : "немає")]),
+              h("div", { className: "row" }, [h("dt", {}, "initData"), h("dd", {}, info.hasInitData ? `${info.initDataLength} символів` : "порожній")]),
+              h("div", { className: "row" }, [h("dt", {}, "platform"), h("dd", {}, info.platform)]),
+              h("div", { className: "row" }, [h("dt", {}, "version"), h("dd", {}, info.version)]),
+            ])
+          : null,
+        h("p", { className: "muted small" }, `Бот: @pcclubtestleobot · клуб ${state.clubId}`),
+        h("p", { className: "muted small" }, "Якщо відкриваєш у браузері — так і має бути: Mini App працює лише всередині Telegram."),
       ]),
     );
     return;
@@ -293,7 +337,8 @@ function renderSeats() {
       { className: "seats" },
       seats.map((seat) => {
         const busy = isSeatBusy(seat.slotKey, state.fromHour, state.toHour);
-        const chosen = state.selected.includes(seat.slotKey);
+        // У стані зберігаємо МІТКУ місця (S01, PKC-01) — саме її чекає сервер.
+        const chosen = state.selected.includes(seat.label);
         return h(
           "button",
           {
@@ -301,8 +346,8 @@ function renderSeats() {
             disabled: busy,
             onClick: () => {
               state.selected = chosen
-                ? state.selected.filter((id) => id !== seat.slotKey)
-                : [...state.selected, seat.slotKey];
+                ? state.selected.filter((id) => id !== seat.label)
+                : [...state.selected, seat.label];
               render();
             },
           },
@@ -396,7 +441,9 @@ async function submit() {
       categoryId: state.categoryId,
       date: state.date,
       startHour: state.fromHour,
-      endHour: state.toHour,
+      // Серверний контракт: передаємо КІЛЬКІСТЬ ГОДИН, а не endHour —
+      // endHour обчислює функція (і сама перевіряє ліміти клубу).
+      hours: state.toHour - state.fromHour,
       seats: state.selected,
       clientRequestId: `web-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
     });
@@ -429,7 +476,8 @@ async function start() {
     await refreshAvailability();
   } catch (error) {
     console.error("[booking] старт не вдався:", error);
-    toast(error.message, "error");
+    state.authError = `Помилка завантаження: ${error?.message ?? error}`;
+    render();
   }
 }
 
