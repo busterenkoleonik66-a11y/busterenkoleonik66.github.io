@@ -424,10 +424,25 @@ export async function refreshAvailability({ force = false } = {}) {
   availability.loading = true;
   try {
     const result = await getAvailability(params);
+
+    /*
+     * Зайняті місця визначаємо ДВОМА незалежними способами:
+     *  1) мітка з сервера → id на карті (`VIP-03` → `V03`);
+     *  2) порівняння id місця з міткою (`V03` → `VIP-03`).
+     * Другий шлях — страховка: навіть якщо перший з будь-якої причини не
+     * спрацює, місце все одно пофарбується.
+     */
+    const busyLabels = new Set((result.busy ?? []).map((label) => String(label).trim()));
     const busySeatIds = new Set();
-    for (const label of result.busy ?? []) {
+    for (const label of busyLabels) {
       const id = labelToSeatId(label);
       if (id) busySeatIds.add(id);
+    }
+    for (const node of mapSeatNodes()) {
+      const id = seatIdOf(node);
+      if (!id) continue;
+      const label = seatIdToLabel(id);
+      if (label && busyLabels.has(label)) busySeatIds.add(id);
     }
 
     // ЗБЕРІГАЄМО стан: інакше такт перемальовки бере порожню множину й знімає
