@@ -15,6 +15,12 @@ import {
   listMyBookings,
 } from "./appwrite-client.js";
 import { buildBundleState } from "./bundle-state.js";
+import { installBookingBridge } from "./booking-bridge.js";
+
+// Оригінальний бандл не звертається до API, тому його «Підтвердити» показувало
+// успіх без бронювання на сервері. Перехоплюємо цю кнопку й ведемо у справжній
+// потік. Дизайн не змінюється — підмінюється лише дія кнопки.
+installBookingBridge();
 
 /** Скільки чекати на мережу, перш ніж стартувати на демо-даних. */
 const BOOTSTRAP_TIMEOUT_MS = 8000;
