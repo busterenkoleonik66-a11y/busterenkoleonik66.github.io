@@ -330,6 +330,19 @@ export async function adminBootstrapStatus({ initData, clubId }) {
   return callFunction(API_FUNCTION, { initData, clubId }, { method: "GET", path: "admin-bootstrap" });
 }
 
+/**
+ * Зміна пароля адміністратора (обов'язкова після тимчасового пароля).
+ *
+ * @param {{ initData: string, clubId: string, currentPassword: string, newPassword: string }} params
+ */
+export async function adminChangePassword({ initData, clubId, currentPassword, newPassword }) {
+  return callFunction(
+    API_FUNCTION,
+    { initData, clubId, currentPassword, newPassword },
+    { path: "admin-change-password" },
+  );
+}
+
 /* ========== Realtime (миттєве оновлення карти місць) ========== */
 
 /**

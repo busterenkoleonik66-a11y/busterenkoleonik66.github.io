@@ -1,24 +1,28 @@
 /**
  * Вхід в адмін-панель: Telegram initData + пароль.
  *
- * Навіщо: власник має потрапляти в адмінку без редагування бази чи файлів.
- *   /admin у боті → кнопка → ця форма → пароль → повна адмінка клубу.
+ * Режими:
+ *  1. **bootstrap** — у клубі ще немає пароля. Форма пропонує створити доступ
+ *     (приймається тимчасовий пароль першого входу).
+ *  2. **login** — звичайний вхід за паролем.
+ *  3. **change** — пароль тимчасовий, тому панель не відкривається, доки
+ *     власник не встановить постійний.
  *
- * Безпека:
- *  - пароль вводиться лише у формі (HTTPS), не в чаті й не в URL;
- *  - перевірка пароля — на сервері (scrypt), клієнт нічого не вирішує;
- *  - після успіху створюється звичайна сесія Appwrite, прив'язана до
- *    перевіреного Telegram user id;
- *  - якщо власника ще немає — форма пропонує створити пароль (одноразово);
- *    після створення сервер закриває цю можливість назавжди.
+ * Повідомлення різні для різних ситуацій, щоб не лякати «немає прав» там,
+ * де користувач просто ще не авторизувався (саме так було раніше).
  *
- * Дизайн адмінки не змінюється: форма показується ДО неї, у тих самих
- * змінних теми.
+ * Дизайн адмінки не змінюється: форма показується ДО неї, у тих самих змінних
+ * теми.
  */
 
-import { adminBootstrap, adminBootstrapStatus, adminLogin, createSessionFromToken } from "./appwrite-client.js";
+import {
+  adminBootstrap,
+  adminBootstrapStatus,
+  adminChangePassword,
+  adminLogin,
+  createSessionFromToken,
+} from "./appwrite-client.js";
 import { getClubId } from "./club-id.js";
-import { showToast } from "./booking-ui.js";
 
 const STYLE_ID = "cs-admin-gate-styles";
 
@@ -51,8 +55,6 @@ const STYLES = `
 @media (prefers-reduced-motion:reduce){.cs-gate__card{animation:none}}
 `;
 
-const MIN_PASSWORD = 10;
-
 function ensureStyles() {
   if (document.getElementById(STYLE_ID)) return;
   const style = document.createElement("style");
@@ -72,118 +74,171 @@ function el(tag, className, text) {
   return node;
 }
 
-/** Малює форму входу. */
-function renderForm({ bootstrapRequired, error }) {
+/** Поля пароля з підписом. */
+function passwordField({ id, label, placeholder, autocomplete }) {
+  const wrap = document.createDocumentFragment();
+  const labelNode = el("label", "cs-gate__label", label);
+  labelNode.setAttribute("for", id);
+  const input = el("input", "cs-gate__input");
+  input.type = "password";
+  input.id = id;
+  input.autocomplete = autocomplete;
+  input.placeholder = placeholder;
+  input.required = true;
+  wrap.append(labelNode, input);
+  return { fragment: wrap, input };
+}
+
+/**
+ * Малює форму.
+ * @param {{ mode: "bootstrap"|"login"|"change", error?: string, notice?: string }} state
+ */
+function renderForm(state) {
   ensureStyles();
 
+  const { mode, error = "", notice = "" } = state;
   const root = document.getElementById("admin-root") || document.body;
   root.replaceChildren();
 
   const gate = el("div", "cs-gate");
   const card = el("div", "cs-gate__card");
 
-  const mark = el("div", "cs-gate__mark", "C");
-  const title = el(
-    "h1",
-    "cs-gate__title",
-    bootstrapRequired ? "Створити доступ власника" : "Вхід в адмін-панель",
-  );
-  const sub = el(
-    "p",
-    "cs-gate__sub",
-    bootstrapRequired
-      ? "Одноразове налаштування: придумай пароль адміністратора. Після цього ця форма більше не з'явиться."
-      : "Введи пароль адміністратора клубу Cybersfera.",
+  const titles = {
+    bootstrap: "Створити доступ власника",
+    login: "Вхід в адмін-панель",
+    change: "Зміни пароль",
+  };
+  const subs = {
+    bootstrap:
+      "Одноразове налаштування. Введи тимчасовий пароль — після входу система попросить встановити постійний.",
+    login: "Введи пароль адміністратора клубу Cybersfera.",
+    change:
+      "Ти увійшов із тимчасовим паролем. Щоб відкрити панель, встанови постійний пароль.",
+  };
+
+  card.append(
+    el("div", "cs-gate__mark", "C"),
+    el("h1", "cs-gate__title", titles[mode]),
+    el("p", "cs-gate__sub", subs[mode]),
   );
 
-  card.append(mark, title, sub);
-
+  if (notice) card.append(el("p", "cs-gate__hint", notice));
   if (error) card.append(el("p", "cs-gate__error", error));
 
   const form = el("form");
   form.setAttribute("autocomplete", "off");
 
-  const passwordLabel = el("label", "cs-gate__label", "Пароль");
-  passwordLabel.setAttribute("for", "cs-admin-password");
-  const password = el("input", "cs-gate__input");
-  password.type = "password";
-  password.id = "cs-admin-password";
-  password.name = "password";
-  password.autocomplete = bootstrapRequired ? "new-password" : "current-password";
-  password.placeholder = bootstrapRequired ? `мінімум ${MIN_PASSWORD} символів` : "••••••••";
-  password.required = true;
+  const current =
+    mode === "change"
+      ? passwordField({ id: "cs-admin-current", label: "Тимчасовий пароль", placeholder: "••••••••", autocomplete: "current-password" })
+      : passwordField({
+          id: "cs-admin-password",
+          label: "Пароль",
+          placeholder: mode === "bootstrap" ? "00000000" : "••••••••",
+          autocomplete: mode === "bootstrap" ? "new-password" : "current-password",
+        });
+  form.append(current.fragment);
 
-  form.append(passwordLabel, password);
+  let next = null;
+  if (mode === "change") {
+    next = passwordField({
+      id: "cs-admin-new",
+      label: "Новий пароль (мін. 10 символів, літери + цифра)",
+      placeholder: "новий пароль",
+      autocomplete: "new-password",
+    });
+    form.append(next.fragment);
 
-  let confirm = null;
-  if (bootstrapRequired) {
-    const confirmLabel = el("label", "cs-gate__label", "Повтори пароль");
-    confirmLabel.setAttribute("for", "cs-admin-password-2");
-    confirm = el("input", "cs-gate__input");
-    confirm.type = "password";
-    confirm.id = "cs-admin-password-2";
-    confirm.autocomplete = "new-password";
-    confirm.placeholder = "ще раз";
-    confirm.required = true;
-    form.append(confirmLabel, confirm);
+    const repeat = passwordField({
+      id: "cs-admin-new2",
+      label: "Повтори новий пароль",
+      placeholder: "ще раз",
+      autocomplete: "new-password",
+    });
+    form.append(repeat.fragment);
+    next.repeat = repeat.input;
+
+    form.append(
+      el(
+        "p",
+        "cs-gate__hint",
+        "Тимчасовий пароль більше не діятиме. Постійний зберігається лише як scrypt-хеш.",
+      ),
+    );
   }
 
-  const submit = el("button", "cs-gate__btn", bootstrapRequired ? "Створити доступ" : "Увійти");
+  const submit = el(
+    "button",
+    "cs-gate__btn",
+    mode === "bootstrap" ? "Створити доступ" : mode === "change" ? "Зберегти пароль" : "Увійти",
+  );
   submit.type = "submit";
   form.append(submit);
-
-  const hint = el(
-    "p",
-    "cs-gate__hint",
-    bootstrapRequired
-      ? "Пароль зберігається лише у вигляді scrypt-хешу. Ніхто, включно з адміністратором, не побачить його в базі."
-      : "Доступ лише для адміністраторів клубу. Кількість спроб обмежена.",
-  );
-  card.append(form, hint);
+  card.append(form);
   gate.append(card);
+  root.append(gate);
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const value = password.value;
     const clubId = getClubId();
-
-    if (bootstrapRequired) {
-      if (value.length < MIN_PASSWORD) {
-        renderForm({ bootstrapRequired, error: `Пароль має містити щонайменше ${MIN_PASSWORD} символів` });
-        return;
-      }
-      if (value !== confirm.value) {
-        renderForm({ bootstrapRequired, error: "Паролі не збігаються" });
-        return;
-      }
-    }
-
     submit.disabled = true;
     submit.textContent = "Перевіряю…";
-    try {
-      const result = bootstrapRequired
-        ? await adminBootstrap({ initData: initData(), clubId, password: value })
-        : await adminLogin({ initData: initData(), clubId, password: value });
 
-      await createSessionFromToken(result.userId, result.token);
-      // Форму прибираємо лише після успішної сесії.
-      gate.remove();
+    try {
+      if (mode === "bootstrap") {
+        const result = await adminBootstrap({
+          initData: initData(),
+          clubId,
+          password: current.input.value,
+        });
+        await createSessionFromToken(result.userId, result.token);
+        if (result.mustChangePassword) {
+          // Панель ще не показуємо: спершу постійний пароль.
+          renderForm({ mode: "change", notice: "Тимчасовий пароль прийнято." });
+          return;
+        }
+        await mountAdminApp();
+        return;
+      }
+
+      if (mode === "login") {
+        const result = await adminLogin({ initData: initData(), clubId, password: current.input.value });
+        await createSessionFromToken(result.userId, result.token);
+        if (result.mustChangePassword) {
+          renderForm({ mode: "change", notice: "Потрібно змінити тимчасовий пароль." });
+          return;
+        }
+        await mountAdminApp();
+        return;
+      }
+
+      // mode === "change"
+      if (next.input.value !== next.repeat.value) {
+        renderForm({ mode, error: "Нові паролі не збігаються" });
+        return;
+      }
+      await adminChangePassword({
+        initData: initData(),
+        clubId,
+        currentPassword: current.input.value,
+        newPassword: next.input.value,
+      });
       await mountAdminApp();
     } catch (err) {
       const code = err?.code || "";
-      let message = err?.message || "Не вдалося увійти";
+      let message = err?.message || "Не вдалося виконати дію";
       if (code === "BAD_PASSWORD") message = "Невірний пароль. Спробуй ще раз.";
       if (code === "NOT_REGISTERED") message = "Спершу відкрий застосунок через /start у боті.";
-      if (code === "BOOTSTRAP_LOCKED") message = "Власника вже створено — увійди за паролем.";
+      if (code === "BOOTSTRAP_LOCKED") message = "Доступ уже створено — увійди за паролем.";
       if (code === "RATE_LIMITED") message = "Забагато спроб. Зачекай кілька хвилин.";
       if (code === "FORBIDDEN") message = "Цей акаунт не має прав адміністратора клубу.";
-      renderForm({ bootstrapRequired, error: message });
+      if (code === "WEAK_PASSWORD") message = err?.message || "Пароль занадто простий";
+      if (code === "SAME_AS_TEMP") message = "Новий пароль не може бути тимчасовим.";
+      renderForm({ mode, error: message });
     }
   });
 
-  gate.append(card);
-  root.append(gate);
-  password.focus();
+  (next?.input ?? current.input).focus();
 }
 
 /* ================== монтування адмінки ================== */
@@ -197,26 +252,54 @@ async function mountAdminApp() {
 }
 
 /**
- * Точка входу адмінки: спершу перевіряємо доступ, потім показуємо панель.
- * Якщо initData немає (сторінку відкрито в браузері) — показуємо пояснення.
+ * Точка входу адмінки.
+ *
+ * Порядок: Telegram → статус (чи є пароль, чи є роль) → відповідна форма.
+ * Повідомлення про права показуємо ЛИШЕ коли користувач справді
+ * авторизований, але не має ролі.
  */
 export async function mountAdmin() {
   const clubId = getClubId();
 
+  // Браузер без Telegram: це не помилка прав, а відсутність Telegram-сесії.
   if (!initData()) {
     renderForm({
-      bootstrapRequired: false,
-      error: "Відкрий цю сторінку через бота @pcclubtestleobot — потрібен вхід через Telegram.",
+      mode: "login",
+      notice:
+        "Цю сторінку відкрито поза Telegram. Для входу відкрий бота @pcclubtestleobot → /admin.",
     });
     return;
   }
 
   try {
     const status = await adminBootstrapStatus({ initData: initData(), clubId });
-    renderForm({ bootstrapRequired: Boolean(status.bootstrapRequired), error: "" });
+
+    if (status.bootstrapRequired) {
+      renderForm({ mode: "bootstrap" });
+      return;
+    }
+    if (status.registered === false) {
+      renderForm({
+        mode: "login",
+        notice: "Твій Telegram-акаунт ще не зареєстрований. Відкрий /start у боті — і повернись сюди.",
+      });
+      return;
+    }
+    if (status.hasRole === false) {
+      renderForm({
+        mode: "login",
+        notice:
+          "Цей Telegram-акаунт не є адміністратором клубу. Якщо це помилка — звернись до власника клубу.",
+      });
+      return;
+    }
+    renderForm({ mode: "login" });
   } catch (error) {
-    // Якщо статус не вдалося отримати — показуємо звичайний вхід.
-    console.warn("[Cybersfera] admin bootstrap status:", error?.message ?? error);
-    renderForm({ bootstrapRequired: false, error: "" });
+    // Статус не отримали — це не «немає прав», а збій зв'язку.
+    console.warn("[Cybersfera] admin status:", error?.message ?? error);
+    renderForm({
+      mode: "login",
+      error: "Не вдалося перевірити доступ. Спробуй ще раз або онови сторінку.",
+    });
   }
 }
