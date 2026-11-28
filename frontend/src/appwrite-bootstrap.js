@@ -57,9 +57,25 @@ export async function bootstrap() {
     const auth = await authTelegram({ initData, clubId, startParam: getStartParam() });
     if (!auth?.userId || !auth?.token) throw new Error("auth-telegram не повернула userId/token");
 
-    await createSessionFromToken(auth.userId, auth.token);
-    const user = await getCurrentUser();
-    console.info("[Cybersfera] Сесія створена:", user.name || user.$id);
+    /*
+     * Сесію створюємо ЛИШЕ якщо її ще немає.
+     *
+     * Раніше тут завжди викликався createSessionFromToken. При перезавантаженні
+     * сторінки сесія вже активна, Appwrite повертав 401
+     * `user_session_already_exists`, bootstrap падав — і бандл лишався зі
+     * СВОЇМИ демо-бронюваннями (карта «вся червона»). Це й була першопричина.
+     */
+    let user = null;
+    try {
+      user = await getCurrentUser();
+    } catch {
+      user = null;
+    }
+    if (!user) {
+      await createSessionFromToken(auth.userId, auth.token);
+      user = await getCurrentUser();
+      console.info("[Cybersfera] Сесія створена:", user.name || user.$id);
+    }
 
     const [categories, bookings] = await Promise.all([
       listCategories(clubId),
