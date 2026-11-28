@@ -308,7 +308,29 @@ const availability = {
   hours: null,
   loading: false,
   error: "",
+  /** true = дані з сервера ще не підтверджені (показувати «вільне» небезпечно). */
+  unverified: false,
+  warnedAt: 0,
 };
+
+/**
+ * Прибирає ФАЛЬШИВІ позначки зайнятості, які бандл малює з вбудованих
+ * демо-бронювань. Викликається, коли сервер не підтвердив стан.
+ *
+ * Це не «вигадування стану»: ми не позначаємо нічого зайнятим, а лише
+ * знімаємо позначки, яких сервер не підтвердив.
+ */
+function clearFakeBusy() {
+  for (const node of mapSeatNodes()) {
+    if (!node.classList.contains("seat-busy")) continue;
+    node.classList.remove("seat-busy");
+    node.removeAttribute("aria-disabled");
+    const id = seatIdOf(node);
+    if (id && !node.classList.contains("seat-selected")) {
+      node.setAttribute("aria-label", `Місце ${id}, вільне`);
+    }
+  }
+}
 
 let lastKey = "";
 
@@ -351,19 +373,19 @@ export async function refreshAvailability({ force = false } = {}) {
       if (id) busySeatIds.add(id);
     }
 
-    // Рахуємо лише місця, які реально є на карті. На екрані бронювання —
-    // у межах обраної зони (як в оригінальному дизайні), на головній — усі.
-    const prefix = categoryId ? ZONE_PREFIX_BY_SLUG[selection.zoneSlug] : "";
-    const mapped = countMappedSeats(prefix);
-
-    availability.busySeatIds = busySeatIds;
-    if (mapped.total > 0) {
+    // Показуємо цифри БАЗИ (сервер), а не кількість плиток на карті.
+    // Причина: у клубі 49 місць, але оригінальна карта малює 47 позицій
+    // (VIP-06 і VR-02 не мають місця на схемі). Ховати їх, підганяючи
+    // цифри, не можна — лічильник має відповідати реальній базі.
+    const serverCounts = result.counts;
+    if (serverCounts && Number.isFinite(Number(serverCounts.total))) {
+      availability.total = Number(serverCounts.total);
+      availability.free = Number(serverCounts.free);
+    } else {
+      const prefix = categoryId ? ZONE_PREFIX_BY_SLUG[selection.zoneSlug] : "";
+      const mapped = countMappedSeats(prefix);
       availability.total = mapped.total;
       availability.free = Math.max(0, mapped.total - mapped.busy);
-    } else {
-      // Карти на екрані немає (головна) — беремо серверні цифри як є.
-      availability.total = Number(result.counts?.total ?? 0);
-      availability.free = Number(result.counts?.free ?? 0);
     }
     availability.date = result.date ?? selection.date ?? "";
     availability.startHour = result.startHour ?? selection.startHour;
@@ -376,7 +398,19 @@ export async function refreshAvailability({ force = false } = {}) {
   } catch (error) {
     availability.error = error?.message || "Не вдалося отримати доступність";
     console.warn("[Cybersfera] availability:", availability.error);
-    // Не показуємо помилку як «зайнято»: карта лишається як є.
+
+    /*
+     * ВАЖЛИВО: якщо сервер не відповів, ми не маємо права показувати
+     * вбудовані демо-бронювання бандла як реальні — саме через це карта
+     * виглядала «вся червона». Чистимо фальшиві позначки й кажемо
+     * користувачу правду: зайнятість не завантажилась.
+     */
+    clearFakeBusy();
+    availability.unverified = true;
+    if (!availability.warnedAt || Date.now() - availability.warnedAt > 30000) {
+      availability.warnedAt = Date.now();
+      showToast("Не вдалося завантажити зайнятість місць. Оновлюю…", "error", 5000);
+    }
   } finally {
     availability.loading = false;
   }
@@ -561,16 +595,16 @@ export function installBookingBridge() {
   const scheduleRepaint = () => {
     window.clearTimeout(repaintTimer);
     repaintTimer = window.setTimeout(() => {
-      paintSeats(availability.busySeatIds);
-      // Лічильник перераховуємо з DOM: екран міг змінитися (головна ↔ бронь),
-      // тому кешовані цифри тут не годяться.
-      const selection = readSelection();
-      const prefix = selection.zoneSlug ? ZONE_PREFIX_BY_SLUG[selection.zoneSlug] : "";
-      const mapped = countMappedSeats(prefix);
-      if (mapped.total > 0) {
-        availability.total = mapped.total;
-        availability.free = Math.max(0, mapped.total - mapped.busy);
+      if (availability.unverified) {
+        // Сервер не підтвердив стан — React міг повернути демо-позначки.
+        // Знімаємо їх і не показуємо жодних цифр, яких не підтверджено.
+        clearFakeBusy();
+        return;
       }
+
+      paintSeats(availability.busySeatIds);
+      // Лічильник беремо з відповіді сервера (цифри бази), а не рахуємо
+      // плитки на карті — інакше 49 місць у базі перетворювались би на 47.
       paintCounter(availability.free, availability.total);
     }, 60);
   };
