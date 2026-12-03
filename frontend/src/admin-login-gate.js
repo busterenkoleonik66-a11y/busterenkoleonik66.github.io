@@ -134,7 +134,7 @@ function renderForm(state) {
       : passwordField({
           id: "cs-admin-password",
           label: "Пароль",
-          placeholder: mode === "bootstrap" ? "00000000" : "••••••••",
+          placeholder: mode === "bootstrap" ? "000000" : "••••••••",
           autocomplete: mode === "bootstrap" ? "new-password" : "current-password",
         });
   form.append(current.fragment);

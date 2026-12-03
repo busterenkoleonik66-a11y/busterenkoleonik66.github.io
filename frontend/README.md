@@ -1,4 +1,4 @@
-# Cybersfera.if — Telegram Mini App
+# QRBIX.if — Telegram Mini App
 
 Фронтенд центру кібер-розваг у Івано-Франківську: Mini App із бронюванням місць
 (ПК, VIP, racing, PS5, VR, lounge), бонусами, профілем, сторінкою оплати та
@@ -85,7 +85,7 @@ inline-обробників, відсутність секретів та мер
 2. Bootstrap обмінює Telegram `initData` на сесію Appwrite (функція
    `auth-telegram`), створює сесію, завантажує категорії та бронювання
    користувача, перетворює їх (`src/bundle-state.js`) і пише в `localStorage`
-   під ключем `cybersfera:v1`.
+   під ключем `qrbix:v1`.
 3. UI читає цей стан. Якщо мережі/даних немає — показуються демо-дані з бандла.
 
 Через те, що `app.js` — це готовий бандл, він читає `localStorage` у момент
@@ -94,7 +94,7 @@ inline-обробників, відсутність секретів та мер
 
 ## Контракт стану (не ламати!)
 
-Ключ `localStorage["cybersfera:v1"]`:
+Ключ `localStorage["qrbix:v1"]`:
 
 ```js
 {

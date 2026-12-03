@@ -113,7 +113,7 @@ try {
     check("точка запуску динамічно вантажить UI-бандл", Boolean(bundleChunk));
     if (bundleChunk) {
       const bundle = await (await fetch(new URL(`assets/${bundleChunk}`, `${origin}/`))).text();
-      check("UI-бандл містить ключ стану", bundle.includes("cybersfera:v1"));
+      check("UI-бандл містить ключ стану", bundle.includes("qrbix:v1"));
     }
   }
 

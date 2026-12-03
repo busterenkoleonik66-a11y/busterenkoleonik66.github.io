@@ -3,7 +3,7 @@
   "version": "1.1.0",
   "private": true,
   "type": "module",
-  "description": "Telegram Mini App Cybersfera.if — фронтенд (UI-бандл + Appwrite-інтеграція)",
+  "description": "Telegram Mini App QRBIX.if — фронтенд (UI-бандл + Appwrite-інтеграція)",
   "scripts": {
     "dev": "vite",
     "build": "vite build",

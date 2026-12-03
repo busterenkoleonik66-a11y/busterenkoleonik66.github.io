@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { defineConfig, loadEnv } from "vite";
 
 /**
@@ -37,7 +38,7 @@ const SIBLING_CSS = "styles-BnU6PLaf.css";
 
 function bundleSiblingCss() {
   return {
-    name: "cybersfera-bundle-sibling-css",
+    name: "qrbix-bundle-sibling-css",
     apply: "build",
     generateBundle() {
       this.emitFile({
@@ -45,6 +46,31 @@ function bundleSiblingCss() {
         fileName: `assets/${SIBLING_CSS}`,
         source: readFileSync(SIBLING_CSS),
       });
+    },
+  };
+}
+
+/**
+ * Копіює брендові зображення (hero + аватарку) у збірку.
+ *
+ * Бандл посилається на них як `assets/qrbix-*.{jpg,svg}` — відносний шлях
+ * працює і на корені домену, і на підшляху GitHub Pages.
+ */
+const BRAND_ASSETS = ["qrbix-hero.jpg", "qrbix-avatar.svg"];
+
+function copyBrandAssets() {
+  return {
+    name: "qrbix-copy-brand-assets",
+    apply: "build",
+    generateBundle() {
+      for (const file of BRAND_ASSETS) {
+        const path = join("assets", file);
+        if (!existsSync(path)) {
+          this.warn(`Немає брендового файлу ${path}`);
+          continue;
+        }
+        this.emitFile({ type: "asset", fileName: `assets/${file}`, source: readFileSync(path) });
+      }
     },
   };
 }
@@ -93,7 +119,7 @@ export default defineConfig(({ mode }) => {
      * і на підшляху (`<user>.github.io/<repo>/`).
      */
     base: "./",
-    plugins: [bundleSiblingCss(), requireAppwriteConfig(env)],
+    plugins: [bundleSiblingCss(), copyBrandAssets(), requireAppwriteConfig(env)],
     build: {
       outDir: "dist",
       emptyOutDir: true,

@@ -19,7 +19,7 @@
  *    однаковою роллю в обох гілках, тобто не робила нічого.
  */
 
-import { callFunction, authTelegram, createSessionFromToken, getCurrentUser, cancelBooking } from "./appwrite-client.js";
+import { adminChangePassword, callFunction, authTelegram, createSessionFromToken, getCurrentUser, cancelBooking } from "./appwrite-client.js";
 import { getClubId } from "./club-id.js";
 import { h, clear } from "./dom.js";
 import { formatMoney, formatDateTime, formatHourRange } from "./format.js";
@@ -263,6 +263,7 @@ const TABS = [
   { id: "clients", label: "Клієнти", icon: "👥", key: "clients", load: loadClients, render: renderClients },
   { id: "invites", label: "Запрошення", icon: "📨", key: "invites", load: loadInvites, render: renderInvites },
   { id: "settings", label: "Налаштування", icon: "⚙️", key: "settings", load: loadSettings, render: renderSettings },
+  { id: "security", label: "Безпека", icon: "🔐", key: "security", load: loadSecurity, render: renderSecurity },
   { id: "bot", label: "Бот", icon: "🤖", key: "botSettings", load: loadBotSettings, render: renderBotSettings },
   { id: "audit", label: "Аудит", icon: "📋", key: "auditLog", load: loadAudit, render: renderAudit },
 ];
@@ -1160,3 +1161,80 @@ init().catch((error) => {
   console.error("[Admin] Ініціалізація не вдалася:", error);
   if (root) showToast(error.message, "error");
 });
+
+/* ========== Безпека: зміна пароля адміністратора ========== */
+
+/**
+ * Вкладка не потребує даних із сервера — лише форми.
+ * `state.data.security` позначає, що вкладка завантажена.
+ */
+async function loadSecurity() {
+  state.data.security = { ready: true };
+}
+
+/**
+ * Форма зміни пароля.
+ *
+ * Пароль НІКОЛИ не логується і не зберігається у відкритому вигляді:
+ * серверний маршрут `admin-change-password` перевіряє поточний пароль,
+ * рахує scrypt-хеш нового й одразу знімає прапорець «змінити пароль».
+ */
+function renderSecurity() {
+  const initData = window.Telegram?.WebApp?.initData || "";
+  const clubId = getClubId();
+
+  const current = h("input", { type: "password", name: "currentPassword", autocomplete: "current-password", required: "true", placeholder: "••••••" });
+  const next = h("input", { type: "password", name: "newPassword", autocomplete: "new-password", required: "true", placeholder: "мін. 10 символів" });
+  const repeat = h("input", { type: "password", name: "repeatPassword", autocomplete: "new-password", required: "true", placeholder: "повтори" });
+  const button = h("button", { type: "submit", className: "btn-primary" }, "Зберегти новий пароль");
+
+  const form = h("form", { className: "settings-form" }, [
+    h("label", {}, [h("span", {}, "Поточний пароль"), current]),
+    h("label", {}, [h("span", {}, "Новий пароль"), next]),
+    h("label", {}, [h("span", {}, "Повтори новий пароль"), repeat]),
+    h("div", { className: "form-actions" }, button),
+  ]);
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+
+    if (next.value !== repeat.value) {
+      showToast("Нові паролі не збігаються", "error");
+      return;
+    }
+    if (!initData) {
+      showToast("Змінити пароль можна лише всередині Telegram", "error");
+      return;
+    }
+
+    button.disabled = true;
+    try {
+      await adminChangePassword({
+        initData,
+        clubId,
+        currentPassword: current.value,
+        newPassword: next.value,
+      });
+      current.value = "";
+      next.value = "";
+      repeat.value = "";
+      showToast("Пароль змінено. Наступного разу входь із новим.", "success");
+    } catch (error) {
+      showToast(error.message, "error");
+    } finally {
+      button.disabled = false;
+    }
+  });
+
+  return h("div", {}, [
+    h("div", { className: "admin-card" }, [
+      h("h3", {}, "Пароль адміністратора"),
+      h(
+        "p",
+        {},
+        "Тимчасовий пароль діє лише для першого входу. Постійний пароль зберігається на сервері як scrypt-хеш — його не видно ні тут, ні в базі.",
+      ),
+      form,
+    ]),
+  ]);
+}
