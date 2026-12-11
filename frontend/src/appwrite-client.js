@@ -271,6 +271,7 @@ export async function listCategories(clubId) {
 export async function listMyBookings(userId, { status } = {}) {
   const queries = [
     Query.equal("userId", userId),
+    Query.notEqual("status", "cancelled"),
     Query.orderDesc("$createdAt"),
     Query.limit(50),
   ];

@@ -19,7 +19,7 @@
  *    однаковою роллю в обох гілках, тобто не робила нічого.
  */
 
-import { adminChangePassword, callFunction, authTelegram, createSessionFromToken, getCurrentUser, cancelBooking } from "./appwrite-client.js";
+import { adminChangePassword, callFunction, authTelegram, createSessionFromToken, getCurrentUser, cancelBooking, listSeats } from "./appwrite-client.js";
 import { getClubId } from "./club-id.js";
 import { h, clear } from "./dom.js";
 import { formatMoney, formatDateTime, formatHourRange } from "./format.js";
@@ -284,14 +284,22 @@ const tabById = (id) => TABS.find((tab) => tab.id === id) ?? TABS[0];
 
 function render() {
   if (!root) return;
+  const tabScroll = root.querySelector(".admin-tabs-scroll")?.scrollLeft ?? 0;
   clear(root);
-  root.append(renderHeader(), renderTabs(), renderContent());
+  const tabs = renderTabs();
+  root.append(h("div", { className: "admin-top" }, [renderHeader(), tabs]), renderContent());
+  const scroller = tabs.querySelector(".admin-tabs-scroll");
+  scroller.scrollLeft = tabScroll;
+  const active = scroller.querySelector(".active");
+  if (active && (active.offsetLeft < scroller.scrollLeft || active.offsetLeft + active.offsetWidth > scroller.scrollLeft + scroller.clientWidth)) {
+    scroller.scrollLeft = active.offsetLeft - 12;
+  }
 }
 
 function renderHeader() {
   return h("header", { className: "admin-header" }, [
     h("div", { className: "admin-header-left" }, [
-      h("h1", { className: "admin-title" }, state.data.club?.name || "Cybersfera"),
+      h("h1", { className: "admin-title" }, "QRBIX"),
       h("span", { className: "admin-badge" }, "Адмін-панель"),
     ]),
     h("div", { className: "admin-header-right" }, [
@@ -344,7 +352,7 @@ function renderDashboard() {
   const count = data.bookingsCount || {};
   return h("div", { className: "dashboard-grid" }, [
     h("section", { className: "card" }, [
-      h("h2", {}, "Виручка (тільки completed)"),
+      h("h2", {}, "Виручка за завершені бронювання"),
       h("div", { className: "stats-row" }, [
         statCard("Сьогодні", formatMoney(revenue.day ?? 0), `${count.day ?? 0} бронь`),
         statCard("Тиждень", formatMoney(revenue.week ?? 0), `${count.week ?? 0} бронь`),
@@ -479,6 +487,7 @@ function renderSeats() {
     for (const [categoryId, list] of byCategory) groups.push({ title: categoryId, seats: list });
   } else {
     for (const [categoryId, group] of Object.entries(seats ?? {})) {
+      if (!group || !Array.isArray(group.seats)) continue;
       groups.push({ title: group?.category?.name || categoryId, seats: toRows(group?.seats) });
     }
   }
@@ -495,7 +504,6 @@ function renderSeats() {
               group.seats.map((seat) =>
                 h("div", { className: `seat-chip${seat.isActive === false ? " inactive" : ""}` }, [
                   h("span", { className: "seat-label" }, seat.label),
-                  h("span", { className: "seat-slotkey" }, seat.slotKey),
                   seat.isActive === false ? h("span", { className: "seat-inactive" }, "неактивне") : null,
                 ]),
               ),
@@ -1048,7 +1056,14 @@ async function loadBookings(filters = state.bookingFilters) {
   state.data.bookings = await adminApi("bookings", withClub(filters), "GET");
 }
 async function loadSeats() {
-  state.data.seats = await adminApi("seats", withClub(), "GET");
+  const clubId = getClubId();
+  const categories = toRows(await adminApi("categories", { clubId }, "GET"));
+  const groups = await Promise.all(categories.filter(category => category.isActive !== false).map(async category => {
+    const { rows } = await listSeats(clubId, category.$id);
+    return [category.$id, { category, seats: rows }];
+  }));
+  state.data.categories = categories;
+  state.data.seats = Object.fromEntries(groups);
 }
 async function loadCategories() {
   state.data.categories = await adminApi("categories", withClub(), "GET");
@@ -1227,7 +1242,7 @@ function renderSecurity() {
   const repeat = h("input", { type: "password", name: "repeatPassword", autocomplete: "new-password", required: "true", placeholder: "повтори" });
   const button = h("button", { type: "submit", className: "btn-primary" }, "Зберегти новий пароль");
 
-  const form = h("form", { className: "settings-form" }, [
+  const form = h("form", { className: "admin-password-form" }, [
     h("label", {}, [h("span", {}, "Поточний пароль"), current]),
     h("label", {}, [h("span", {}, "Новий пароль"), next]),
     h("label", {}, [h("span", {}, "Повтори новий пароль"), repeat]),
@@ -1266,12 +1281,12 @@ function renderSecurity() {
   });
 
   return h("div", {}, [
-    h("div", { className: "admin-card" }, [
-      h("h3", {}, "Пароль адміністратора"),
+    h("div", { className: "card admin-password-card" }, [
+      h("h3", { className: "card-title" }, "Пароль адміністратора"),
       h(
         "p",
         {},
-        "Тимчасовий пароль діє лише для першого входу. Постійний пароль зберігається на сервері як scrypt-хеш — його не видно ні тут, ні в базі.",
+        "Новий пароль має містити щонайменше 10 символів, літеру та цифру.",
       ),
       form,
     ]),

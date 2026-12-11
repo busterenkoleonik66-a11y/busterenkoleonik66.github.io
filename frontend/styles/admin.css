@@ -14,6 +14,18 @@
 
 /* ===== Каркас ===== */
 
+#admin-root, .admin-content, .dashboard-grid > * {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.admin-top {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--card);
+}
+
 .admin-header {
   display: flex;
   justify-content: space-between;
@@ -22,9 +34,7 @@
   padding: 16px 20px;
   border-bottom: 1px solid var(--border);
   background: var(--card);
-  position: sticky;
-  top: 0;
-  z-index: 10;
+  flex-wrap: wrap;
 }
 
 .admin-header-left,
@@ -32,6 +42,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 }
 
 .admin-title {
@@ -74,21 +85,21 @@
 /* ===== Вкладки ===== */
 
 .admin-tabs {
-  position: sticky;
-  top: 52px;
-  z-index: 9;
   border-bottom: 1px solid var(--border);
   background: var(--card);
 }
 
 .admin-tabs-scroll {
+  position: relative;
   display: flex;
   gap: 4px;
   padding: 8px 12px;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
 
 .admin-tab {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -121,6 +132,31 @@
 
 .admin-content {
   padding: 20px;
+}
+
+.admin-password-card { max-width: 36rem; }
+.admin-password-form, .admin-password-form label { display: grid; gap: .55rem; }
+.admin-password-form { margin-top: 1rem; gap: 1rem; }
+.admin-password-form input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: .6rem;
+  background: var(--background);
+  color: var(--foreground);
+  padding: .75rem;
+  font-size: 16px;
+}
+
+@media (max-width: 560px) {
+  .admin-header, .admin-content { padding: 12px; }
+  .admin-header-right { width: 100%; }
+  .admin-header-right .btn-ghost { padding: 7px 10px; white-space: nowrap; }
+  .admin-badge { margin-left: 0; }
+  #admin-root .dashboard-grid { grid-template-columns: minmax(0, 1fr); }
+  #admin-root .stats-row { grid-template-columns: repeat(auto-fit, minmax(min(100%, 112px), 1fr)); }
+  #admin-root .stat-value { font-size: clamp(1rem, 5vw, 1.5rem); overflow-wrap: anywhere; }
 }
 
 .admin-content.loading {

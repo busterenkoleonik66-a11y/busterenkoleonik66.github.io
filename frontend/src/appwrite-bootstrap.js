@@ -98,6 +98,10 @@ export async function bootstrap() {
       profile: auth.profile,
     });
     localStorage.setItem(BUNDLE_STATE_KEY, JSON.stringify(state));
+    window.qrbixLoadBookings = async () => {
+      const { rows } = await listMyBookings(auth.userId);
+      return buildBundleState({ categories: categories.rows, bookings: rows, user, profile: auth.profile }).bookings;
+    };
     console.info(`[Cybersfera] Стан записано: ${state.bookings.length} бронювань.`);
     return true;
   } catch (error) {
