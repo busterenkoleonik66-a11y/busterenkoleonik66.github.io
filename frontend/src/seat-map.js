@@ -20,16 +20,6 @@ const DB_PREFIX_TO_MAP = {
   LNG: "L",
 };
 
-/** Префікс id на карті → префікс мітки в базі. */
-const MAP_PREFIX_TO_DB = {
-  S: "PKC",
-  V: "VIP",
-  R: "RC",
-  P: "PS",
-  X: "VR",
-  L: "LNG",
-};
-
 /**
  * Мітка в базі → id на карті.
  * @param {string} label напр. "PKC-04"
@@ -41,29 +31,6 @@ export function labelToSeatId(label) {
   const prefix = DB_PREFIX_TO_MAP[match[1].toUpperCase()];
   if (!prefix) return "";
   return `${prefix}${match[2].padStart(2, "0")}`;
-}
-
-/**
- * id на карті → мітка в базі.
- * @param {string} seatId напр. "S04"
- * @returns {string} напр. "PKC-04" або ""
- */
-export function seatIdToLabel(seatId) {
-  const match = /^([A-Z])(\d{1,3})$/i.exec(String(seatId ?? "").trim());
-  if (!match) return "";
-  const prefix = MAP_PREFIX_TO_DB[match[1].toUpperCase()];
-  if (!prefix) return "";
-  return `${prefix}-${match[2].padStart(2, "0")}`;
-}
-
-/** Мітки з бази → множина id на карті (невалідні відкидаємо). */
-function labelsToSeatIds(labels) {
-  const ids = new Set();
-  for (const label of labels ?? []) {
-    const id = labelToSeatId(label);
-    if (id) ids.add(id);
-  }
-  return ids;
 }
 
 /** Чи зайняте місце в цьому інтервалі (за відповіддю сервера). */

@@ -741,6 +741,13 @@
 }
 .tariff-status.is-active { color: var(--acid); }
 .tariff-actions button { min-height: 42px; }
+.admin-seat-group { display: grid; gap: 12px; }
+.admin-seat-list { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,240px),1fr)); gap: 6px; }
+.admin-seat-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 9px; border: 1px solid var(--border); border-radius: 6px; }
+.admin-seat-row label { display: flex; flex: 1; align-items: center; gap: 7px; min-height: 38px; font-size: 13px; overflow-wrap: anywhere; }
+.admin-seat-row input { accent-color: var(--acid); width: 17px; height: 17px; }
+.admin-seat-row button { min-height: 36px; }
+.modal-detail { margin: -8px 0 16px; font-size: 13px; color: var(--muted-foreground); }
 
 @media (max-width: 560px) {
   .tariff-section { padding: 12px; }

@@ -1,6 +1,5 @@
-import { getAvailability, listCategories, subscribeSeatSlots } from "./appwrite-client.js";
+import { getAvailability, listCategories, listSeats, subscribeSeatChanges } from "./appwrite-client.js";
 import { getClubId } from "./club-id.js";
-import { labelToSeatId } from "./seat-map.js";
 
 const categorySlugs = {
   standard: "pc-comfort", vip: "pc-vip", racing: "racing",
@@ -47,13 +46,25 @@ export async function refreshAvailability() {
       params.startHour = Number(selection.time.split(":")[0]);
       params.hours = selection.hours;
     }
-    const result = await getAvailability(params);
+    const [result, inventory] = await Promise.all([
+      getAvailability(params),
+      selection.zone ? listSeats(params.clubId) : null,
+    ]);
     const { free, total } = result.counts ?? {};
     if (!Number.isInteger(free) || !Number.isInteger(total) || free < 0 || free > total) {
       throw new Error("Некоректна відповідь доступності");
     }
     if (request === generation) {
-      publish({ key: selection.key, free, total, busy: new Set(result.busy.map(labelToSeatId).filter(Boolean)) });
+      const zoneByCategory = new Map(
+        Object.entries(categorySlugs).map(([zone, slug]) => [categoryCache?.ids.get(slug), zone]),
+      );
+      const availableNow = new Set([...(result.free ?? []), ...result.busy]);
+      const seats = (inventory?.rows ?? []).flatMap(row => {
+        const zone = zoneByCategory.get(row.categoryId);
+        if (!zone || (zone === selection.zone && !availableNow.has(row.label))) return [];
+        return [{ ...row, zone }];
+      });
+      publish({ key: selection.key, free, total, busy: new Set(result.busy), seats });
     }
   } catch (error) {
     if (request === generation) publish(null);
@@ -88,11 +99,14 @@ export function installLiveAvailability() {
   };
 
   let realtimeTimer;
-  subscribeSeatSlots(() => {
+  let bookingsChanged = false;
+  subscribeSeatChanges(event => {
+    bookingsChanged ||= event.events?.some(name => name.includes(".tables.slots."));
     window.clearTimeout(realtimeTimer);
     realtimeTimer = window.setTimeout(() => {
       void refreshAvailability();
-      window.dispatchEvent(new Event("qrbix-bookings-changed"));
+      if (bookingsChanged) window.dispatchEvent(new Event("qrbix-bookings-changed"));
+      bookingsChanged = false;
     }, 400);
   });
   const refreshWhenVisible = () => {

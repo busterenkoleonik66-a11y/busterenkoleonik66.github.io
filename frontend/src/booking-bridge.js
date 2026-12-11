@@ -6,7 +6,6 @@ import {
 import { BUNDLE_STATE_KEY } from "./config.js";
 import { getClubId } from "./club-id.js";
 import { showBookingSuccess, showSeatTaken, showToast } from "./booking-ui.js";
-import { seatIdToLabel } from "./seat-map.js";
 
 /** Назва зони в підсумку → slug категорії в базі. */
 import { installLiveAvailability, refreshAvailability } from "./live-availability.js";
@@ -108,13 +107,8 @@ function parseSummaryTime(raw) {
 
 /** Виділені місця на карті. */
 function selectedSeatIds() {
-  return [...document.querySelectorAll("g.seat")]
-    .filter((node) => node.classList.contains("seat-selected"))
-    .map((node) => {
-      const match = /Місце\s+([A-Za-z0-9-]+)/.exec(node.getAttribute("aria-label") || "");
-      return match ? match[1] : "";
-    })
-    .filter(Boolean);
+  return [...document.querySelectorAll('[data-seat-label][aria-pressed="true"]')]
+    .map(node => node.dataset.seatLabel);
 }
 
 /** Поточний вибір у оригінальному екрані. */
@@ -246,11 +240,7 @@ async function confirmBooking(event) {
       return;
     }
 
-    const labels = selection.seats.map(seatIdToLabel).filter(Boolean);
-    if (labels.length !== selection.seats.length) {
-      showToast("Деякі місця недоступні для онлайн-бронювання", "error");
-      return;
-    }
+    const labels = selection.seats;
 
     // Той самий вибір → той самий clientRequestId. Тоді повтор після таймауту
     // мережі повертає вже створену бронь (ідемпотентність), а не «місце зайняте».

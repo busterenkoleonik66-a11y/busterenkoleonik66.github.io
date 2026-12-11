@@ -283,7 +283,7 @@ export async function listMyBookings(userId, { status } = {}) {
 export async function listSeats(clubId, categoryId) {
   return listRows("seats", [
     Query.equal("clubId", clubId),
-    Query.equal("categoryId", categoryId),
+    ...(categoryId ? [Query.equal("categoryId", categoryId)] : []),
     Query.equal("isActive", true),
     Query.orderAsc("sortOrder"),
     Query.limit(200),
@@ -356,7 +356,7 @@ export async function adminChangePassword({ initData, clubId, currentPassword, n
 /* ========== Realtime (миттєве оновлення карти місць) ========== */
 
 /**
- * Підписка на зміни слотів (зайнятість місць) у реальному часі.
+ * Підписка на зміни місць і зайнятості у реальному часі.
  *
  * Канал TablesDB: `tablesdb.<db>.tables.<table>.rows`.
  * Потрібен саме SDK `appwrite` (Realtime працює через WebSocket), тому
@@ -366,7 +366,7 @@ export async function adminChangePassword({ initData, clubId, currentPassword, n
  * @param {(event: { events: string[], payload: object }) => void} onChange
  * @returns {Promise<() => void>} функція відписки; безпечна для виклику
  */
-export async function subscribeSeatSlots(onChange) {
+export async function subscribeSeatChanges(onChange) {
   try {
     // Realtime використовує той самий SDK, який уже імпортовано вище:
     // окремий динамічний імпорт лише дублював модуль у збірці.
@@ -375,7 +375,7 @@ export async function subscribeSeatSlots(onChange) {
       .setProject(projectId);
 
     return realtimeClient.subscribe(
-      `tablesdb.${databaseId}.tables.slots.rows`,
+      ["slots", "seats"].map(table => `tablesdb.${databaseId}.tables.${table}.rows`),
       (event) => onChange(event),
     );
   } catch (error) {

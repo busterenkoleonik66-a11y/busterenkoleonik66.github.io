@@ -220,7 +220,7 @@ function onModalKeydown(event) {
  *
  * @param {{ title: string, fields?: object[], submitLabel?: string, onSubmit?: (values: object) => Promise<unknown>|unknown }} options
  */
-function showFormModal({ title, fields = [], submitLabel = "Зберегти", onSubmit }) {
+function showFormModal({ title, detail, fields = [], submitLabel = "Зберегти", onSubmit }) {
   closeModal();
   modalTrigger = document.activeElement;
   const submitButton = onSubmit ? h("button", { type: "submit", className: "btn-primary" }, submitLabel) : null;
@@ -233,6 +233,7 @@ function showFormModal({ title, fields = [], submitLabel = "Зберегти", o
   ) : null;
   const dialog = h("div", { className: "modal", role: "dialog", "aria-modal": "true", "aria-label": title }, [
     h("h3", {}, title),
+    detail ? h("p", { className: "modal-detail" }, detail) : null,
     form,
   ]);
 
@@ -479,56 +480,103 @@ async function cancelBookingAdmin(bookingId) {
 
 /* ========== Місця ========== */
 
-function renderSeats() {
-  const seats = state.data.seats;
-  const groups = [];
+function removeSeatsFromAdmin(seats) {
+  if (!seats.length || !confirm(`Видалити місць: ${seats.length}? Місця з чинними бронюваннями захищені.`)) return;
+  return runAction(() => adminApi("delete_seats", { ids: seats.map(seat => seat.$id) }), "Місця видалено", "seats");
+}
 
-  if (Array.isArray(seats)) {
-    const byCategory = new Map();
-    for (const seat of seats) byCategory.set(seat.categoryId ?? "—", [...(byCategory.get(seat.categoryId ?? "—") ?? []), seat]);
-    for (const [categoryId, list] of byCategory) groups.push({ title: categoryId, seats: list });
-  } else {
-    for (const [categoryId, group] of Object.entries(seats ?? {})) {
-      if (!group || !Array.isArray(group.seats)) continue;
-      groups.push({ title: group?.category?.name || categoryId, seats: toRows(group?.seats) });
-    }
-  }
+function renderSeatGroup({ category, seats }, canManage) {
+  const active = seats.filter(seat => seat.isActive !== false);
+  const selected = new Set();
+  const deleteSelected = canManage ? h("button", {
+    className: "btn-sm btn-danger",
+    disabled: true,
+    onClick: () => removeSeatsFromAdmin(seats.filter(seat => selected.has(seat.$id))),
+  }, "Видалити вибрані") : null;
 
-  return h("div", {}, [
-    toolbar("Місця по категоріях", h("button", { className: "btn-primary", onClick: showCreateSeatModal }, "+ Додати місце")),
-    groups.length
-      ? groups.map((group) =>
-          h("section", { className: "card" }, [
-            h("h3", { className: "card-title" }, `${group.title} — ${group.seats.length} місць`),
-            h(
-              "div",
-              { className: "seats-grid" },
-              group.seats.map((seat) =>
-                h("div", { className: `seat-chip${seat.isActive === false ? " inactive" : ""}` }, [
-                  h("span", { className: "seat-label" }, seat.label),
-                  seat.isActive === false ? h("span", { className: "seat-inactive" }, "неактивне") : null,
-                ]),
-              ),
-            ),
-          ]),
-        )
-      : h("p", { className: "empty-state" }, "Місць не знайдено"),
+  return h("section", { className: "card admin-seat-group" }, [
+    h("div", { className: "card-header" }, [
+      h("h3", {}, category?.name || "Місця без категорії"),
+      h("span", { className: "tariff-status" }, `${active.length} активних / ${seats.length} у базі`),
+    ]),
+    canManage ? h("div", { className: "tariff-actions" }, [
+      category?.isActive !== false && category ? h("button", { className: "btn-secondary", onClick: () => showResizeSeatModal(category, active.length) }, "Змінити кількість") : null,
+      deleteSelected,
+    ]) : null,
+    seats.length ? h("div", { className: "admin-seat-list" }, seats.map(seat =>
+      h("div", { className: "admin-seat-row" }, [
+        h("label", {}, [
+          canManage ? h("input", { type: "checkbox", "aria-label": `Вибрати ${seat.label}`, onChange: event => {
+            if (event.target.checked) selected.add(seat.$id);
+            else selected.delete(seat.$id);
+            deleteSelected.disabled = selected.size === 0;
+            deleteSelected.textContent = selected.size ? `Видалити вибрані (${selected.size})` : "Видалити вибрані";
+          } }) : null,
+          h("strong", {}, seat.label),
+        ]),
+        seat.isActive === false ? h("span", { className: "tariff-status" }, "Приховано") : null,
+        canManage ? h("button", { className: "btn-sm", onClick: () => showEditSeatModal(seat), "aria-label": `Редагувати ${seat.label}` }, "Редагувати") : null,
+      ]),
+    )) : h("p", { className: "empty-state" }, "Місць у категорії ще немає"),
   ]);
 }
 
+function renderSeats() {
+  const groups = state.data.seats ?? [];
+  const canManage = Boolean(state.data.inventoryLimit);
+  const seats = groups.flatMap(group => group.seats);
+  return h("div", { className: "tariff-page" }, [
+    toolbar("Місця по категоріях",
+      h("button", { className: "btn-primary", onClick: showCreateSeatModal }, "+ Додати місце"),
+      canManage && seats.length ? h("button", { className: "btn-sm btn-danger", onClick: () => removeSeatsFromAdmin(seats) }, "Видалити всі місця") : null,
+    ),
+    groups.map(group => renderSeatGroup(group, canManage)),
+  ]);
+}
+
+function showResizeSeatModal(category, count) {
+  showFormModal({
+    title: `Кількість місць · ${category.name}`,
+    detail: "При зменшенні зайві місця ховаються зі схеми. Зі збільшенням приховані місця повертаються першими.",
+    fields: [{ name: "count", label: "Активних місць", type: "number", value: count, min: 0, max: state.data.inventoryLimit, required: true }],
+    onSubmit: values => runAction(() => adminApi("resize_seats", { categoryId: category.$id, ...values }), "Кількість оновлено", "seats"),
+  });
+}
+
+function showEditSeatModal(seat) {
+  showFormModal({
+    title: `Місце · ${seat.label}`,
+    fields: [
+      { name: "isActive", label: "Показувати на схемі", type: "checkbox", value: seat.isActive },
+      { name: "sortOrder", label: "Порядок", type: "number", value: seat.sortOrder ?? 0, min: 0, max: 1000 },
+      { name: "note", label: "Примітка", value: seat.note || "", maxLength: 200 },
+    ],
+    onSubmit: values => runAction(() => adminApi("update_seat", { id: seat.$id, ...values }), "Місце оновлено", "seats"),
+  });
+}
+
 function showCreateSeatModal() {
-  const categories = toRows(state.data.categories);
-  if (!categories.length) return showToast("Спочатку створіть категорію", "error");
+  const categories = toRows(state.data.categories).filter(category => category.isActive !== false);
+  if (!categories.length) return showToast("Спочатку створи активну категорію", "error");
 
   showFormModal({
     title: "Нове місце",
     fields: [
       { name: "categoryId", label: "Категорія", type: "select", required: true, options: categories.map((c) => ({ value: c.$id, label: c.name })) },
-      { name: "number", label: "Номер (напр. 01, 02)", required: true, maxlength: 4 },
-      { name: "label", label: "Підпис (опціонально)" },
-      { name: "sortOrder", label: "Порядок", type: "number", value: 0, min: 0 },
+      { name: "number", label: "Номер", type: "number", required: true, min: 1, max: 999 },
+      { name: "note", label: "Примітка", maxLength: 200 },
+      { name: "sortOrder", label: "Порядок", type: "number", min: 0, max: 1000 },
     ],
-    onSubmit: (values) => runAction(() => adminApi("create_seat", values), "Місце створено", "seats"),
+    onSubmit: ({ categoryId, number, ...values }) => {
+      const category = categories.find(row => row.$id === categoryId);
+      const seatNumber = String(number).padStart(2, "0");
+      return runAction(() => adminApi("create_seat", {
+        categoryId,
+        number: seatNumber,
+        label: `${category.shortCode.toUpperCase()}-${seatNumber}`,
+        ...values,
+      }), "Місце створено", "seats");
+    },
   });
 }
 
@@ -625,6 +673,7 @@ function priceCard({ title, detail, amount, unit, active, actions }) {
 function renderPrices() {
   const prices = toRows(state.data.prices);
   const packages = toRows(state.data.packages);
+  const canDelete = state.data.prices?.canDeletePrices === true;
   const missing = toRows(state.data.priceCategories).filter(category =>
     category.isActive !== false && !prices.some(price => price.categoryId === category.$id));
   const priceCards = prices.map(price => priceCard({
@@ -632,7 +681,10 @@ function renderPrices() {
     amount: price.pricePerHour,
     unit: "за годину",
     active: price.isActive,
-    actions: h("button", { className: "btn-secondary", onClick: () => showPriceModal(price) }, "Редагувати"),
+    actions: [
+      h("button", { className: "btn-secondary", onClick: () => showPriceModal(price) }, "Редагувати"),
+      canDelete ? h("button", { className: "btn-sm btn-danger", onClick: () => deletePrices([price]) }, "Видалити") : null,
+    ],
   }));
   const packageCards = packages.map(pack => priceCard({
     title: pack.label || `${pack.hours} год`,
@@ -654,7 +706,10 @@ function renderPrices() {
     h("section", { className: "card tariff-section" }, [
       h("div", { className: "card-header" }, [
         h("h3", {}, "Погодинні тарифи"),
-        missing.length ? h("button", { className: "btn-primary", onClick: () => showPriceModal(null, missing) }, "Додати тариф") : null,
+        h("div", { className: "tariff-actions" }, [
+          missing.length ? h("button", { className: "btn-primary", onClick: () => showPriceModal(null, missing) }, "Додати тариф") : null,
+          canDelete && prices.length ? h("button", { className: "btn-sm btn-danger", onClick: () => deletePrices(prices) }, "Видалити всі тарифи") : null,
+        ]),
       ]),
       priceCards.length ? h("div", { className: "tariff-grid" }, priceCards) : h("p", { className: "empty-state" }, "Тарифів ще немає"),
     ]),
@@ -666,6 +721,11 @@ function renderPrices() {
       packageCards.length ? h("div", { className: "tariff-grid" }, packageCards) : h("p", { className: "empty-state" }, "Пакетів ще немає"),
     ]),
   ]);
+}
+
+function deletePrices(prices) {
+  if (!confirm(`Видалити тарифів: ${prices.length}, разом із відповідними пакетами годин?`)) return;
+  return runAction(() => adminApi("delete_prices", { ids: prices.map(price => price.$id) }), "Тарифи видалено", "prices");
 }
 
 function hryvniaField(name, label, kopecks) {
@@ -1054,13 +1114,20 @@ async function loadBookings(filters = state.bookingFilters) {
 }
 async function loadSeats() {
   const clubId = getClubId();
+  const inventory = await adminApi("seats", { clubId }, "GET");
+  if (Array.isArray(inventory.groups) && inventory.inventoryLimit) {
+    state.data.seats = inventory.groups;
+    state.data.categories = inventory.groups.map(group => group.category).filter(Boolean);
+    state.data.inventoryLimit = inventory.inventoryLimit;
+    return;
+  }
   const categories = toRows(await adminApi("categories", { clubId }, "GET"));
   const groups = await Promise.all(categories.filter(category => category.isActive !== false).map(async category => {
     const { rows } = await listSeats(clubId, category.$id);
-    return [category.$id, { category, seats: rows }];
+    return { category, seats: rows };
   }));
   state.data.categories = categories;
-  state.data.seats = Object.fromEntries(groups);
+  state.data.seats = groups;
 }
 async function loadCategories() {
   state.data.categories = await adminApi("categories", withClub(), "GET");
