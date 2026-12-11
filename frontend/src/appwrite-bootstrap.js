@@ -10,6 +10,7 @@ import { getClubId } from "./club-id.js";
 import {
   authTelegram,
   createSessionFromToken,
+  deleteCurrentSession,
   getCurrentUser,
   listCategories,
   listMyBookings,
@@ -69,6 +70,14 @@ export async function bootstrap() {
     try {
       user = await getCurrentUser();
     } catch {
+      user = null;
+    }
+    // Сесія в localStorage могла лишитись від ІНШОГО Telegram-акаунта (спільний
+    // пристрій, перемикання акаунта). Раніше її мовчки використовували — і
+    // бронювання створювались від імені попереднього користувача.
+    if (user && user.$id !== auth.userId) {
+      console.warn("[Cybersfera] Сесія іншого акаунта — створюємо нову.");
+      await deleteCurrentSession().catch(() => {});
       user = null;
     }
     if (!user) {

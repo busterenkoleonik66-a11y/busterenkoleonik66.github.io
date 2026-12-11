@@ -18,12 +18,14 @@ const DEFAULT_CLUB = "if01";
 
 const STORAGE_KEY = "cs_club";
 
-/** Дозволяємо лише безпечні для CSS-класу id. */
+/**
+ * Формат id клубу ТОЧНО як на сервері (`^[a-z0-9]{2,8}$`). Раніше дозволялись
+ * дефіс і будь-яка довжина: `?club=my-club` давав 400 BAD_CLUB_ID, і застосунок
+ * мовчки перемикався на демо-дані. Некоректний id тепер просто ігнорується.
+ */
 function normalize(clubId) {
-  return String(clubId ?? "")
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9-]/g, "");
+  const value = String(clubId ?? "").trim().toLowerCase();
+  return /^[a-z0-9]{2,8}$/.test(value) ? value : "";
 }
 
 function queryClubId() {

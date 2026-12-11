@@ -21,6 +21,8 @@ import {
   adminChangePassword,
   adminLogin,
   createSessionFromToken,
+  deleteCurrentSession,
+  getCurrentUser,
 } from "./appwrite-client.js";
 import { getClubId } from "./club-id.js";
 
@@ -191,7 +193,7 @@ function renderForm(state) {
           clubId,
           password: current.input.value,
         });
-        await createSessionFromToken(result.userId, result.token);
+        await establishAdminSession(result);
         if (result.mustChangePassword) {
           // Панель ще не показуємо: спершу постійний пароль.
           renderForm({ mode: "change", notice: "Тимчасовий пароль прийнято." });
@@ -203,7 +205,7 @@ function renderForm(state) {
 
       if (mode === "login") {
         const result = await adminLogin({ initData: initData(), clubId, password: current.input.value });
-        await createSessionFromToken(result.userId, result.token);
+        await establishAdminSession(result);
         if (result.mustChangePassword) {
           renderForm({ mode: "change", notice: "Потрібно змінити тимчасовий пароль." });
           return;
@@ -244,6 +246,13 @@ function renderForm(state) {
 /* ================== монтування адмінки ================== */
 
 let adminAppPromise = null;
+
+async function establishAdminSession(result) {
+  const current = await getCurrentUser().catch(() => null);
+  if (current?.$id === result.userId) return;
+  if (current) await deleteCurrentSession();
+  await createSessionFromToken(result.userId, result.token);
+}
 
 /** Завантажує справжню адмінку (лише після успішного входу). */
 async function mountAdminApp() {

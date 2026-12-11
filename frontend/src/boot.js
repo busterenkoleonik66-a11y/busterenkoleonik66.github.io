@@ -15,16 +15,15 @@
  */
 
 import { bootstrapOnce } from "./appwrite-bootstrap.js";
-
-const UI_FALLBACK_MS = 6000;
+import "../styles/ui-refinements.css";
 
 /** Готує дані, потім запускає UI. */
 async function start() {
   try {
-    await Promise.race([
-      bootstrapOnce,
-      new Promise((resolve) => setTimeout(resolve, UI_FALLBACK_MS)),
-    ]);
+    // `bootstrapOnce` сам обмежений таймаутом (8 с). Раніше тут був ще один,
+    // КОРОТШИЙ таймаут (6 с): UI стартував зі старим станом, а свіжі дані
+    // записувались у localStorage, коли їх уже ніхто не читав.
+    await bootstrapOnce;
   } catch (error) {
     console.warn("[Cybersfera] bootstrap перед UI не вдався:", error?.message ?? error);
   }

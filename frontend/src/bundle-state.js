@@ -34,6 +34,9 @@ const BUNDLE_STATUS = {
   done: "done",
   cancelled: "declined",
   declined: "declined",
+  // Гравець не прийшов. Раніше цього статусу в мапі не було, і UI показував
+  // «очікує підтвердження» (fallback на pending).
+  no_show: "declined",
 };
 
 /** Довідники бандла — їх звіряє `npm run check` з кодом vendor/app.bundle.js. */

@@ -37,8 +37,18 @@ const ADMIN_API_FUNCTION = "admin-api";
  * @param {object} [params]
  * @param {"GET" | "POST"} [method]
  */
-function adminApi(action, params = {}, method = "POST") {
-  return callFunction(ADMIN_API_FUNCTION, { action, ...params }, { method });
+async function adminApi(action, params = {}, method = "POST") {
+  try {
+    return await callFunction(ADMIN_API_FUNCTION, { action, ...params }, { method });
+  } catch (error) {
+    // Сервер вимагає свіжого входу за паролем (підтвердження діє 12 год).
+    // Перезавантаження поверне на форму входу.
+    if (error?.code === "ADMIN_LOGIN_REQUIRED") {
+      showToast("Сесія адмінки закінчилась — увійди за паролем знову", "error");
+      window.setTimeout(() => window.location.reload(), 1800);
+    }
+    throw error;
+  }
 }
 
 /* ========== Стан ========== */
@@ -631,8 +641,11 @@ function renderPrices() {
                   "button",
                   {
                     className: "btn-sm btn-danger",
-                    disabled: true,
-                    title: "У admin-api немає дії delete_package — видалення пакетів на бекенді не реалізовано.",
+                    title: "Видалити пакет",
+                    onClick: () => {
+                      if (!confirm(`Видалити пакет «${p.label || p.$id}»?`)) return;
+                      runAction(() => adminApi("delete_package", { id: p.$id }), "Пакет видалено", "prices");
+                    },
                   },
                   "🗑️",
                 ),
@@ -717,7 +730,10 @@ function renderClients() {
       [
         { label: "Нік", className: "font-mono", render: (c) => c.username || "—" },
         { label: "Ім'я", render: (c) => `${c.firstName || ""} ${c.lastName || ""}`.trim() || "—" },
-        { label: "Роль", render: (c) => badge(`role-${c.role}`, c.role) },
+        {
+          label: "Роль",
+          render: (c) => (c.isBlocked ? badge("status-revoked", "Заблокований") : badge(`role-${c.role}`, c.role)),
+        },
         { label: "Баланс", render: (c) => formatMoney(c.balance) },
         { label: "Візитів", render: (c) => c.visits },
         { label: "Витрачено", render: (c) => formatMoney(c.totalSpent) },
@@ -725,7 +741,30 @@ function renderClients() {
         {
           label: "Дії",
           className: "actions",
-          render: (c) => h("button", { className: "btn-sm", onClick: () => showChangeRoleModal(c) }, "👤 Роль"),
+          render: (c) =>
+            h("div", { className: "action-buttons" }, [
+              h("button", { className: "btn-sm", onClick: () => showChangeRoleModal(c) }, "👤 Роль"),
+              // Блокувати можна лише звичайних гравців (персонал — спершу зняти роль).
+              !c.role || c.role === "client"
+                ? h(
+                    "button",
+                    {
+                      className: c.isBlocked ? "btn-sm" : "btn-sm btn-danger",
+                      onClick: () => {
+                        const next = !c.isBlocked;
+                        const who = c.username || c.userId;
+                        if (!confirm(next ? `Заблокувати ${who}? Він не зможе бронювати.` : `Розблокувати ${who}?`)) return;
+                        runAction(
+                          () => adminApi("set_user_blocked", { userId: c.userId, blocked: next }),
+                          next ? "Гравця заблоковано" : "Гравця розблоковано",
+                          "clients",
+                        );
+                      },
+                    },
+                    c.isBlocked ? "✅ Розблокувати" : "⛔ Блок",
+                  )
+                : null,
+            ]),
         },
       ],
       clients,

@@ -87,6 +87,32 @@ function afterLabel(lines, label) {
   return index >= 0 ? lines[index + 1] ?? "" : "";
 }
 
+const CLUB_TZ = "Europe/Kyiv";
+
+/**
+ * Сьогоднішня дата за часом КЛУБУ (а не пристрою). Раніше брався годинник
+ * телефону: біля півночі або в іншому часовому поясі дата з'їжджала на добу.
+ */
+function clubToday() {
+  try {
+    const [y, m, d] = new Intl.DateTimeFormat("en-CA", { timeZone: CLUB_TZ })
+      .format(new Date())
+      .split("-")
+      .map(Number);
+    if (y && m && d) return new Date(y, m - 1, d);
+  } catch {
+    /* Intl недоступний — нижче запасний варіант */
+  }
+  const fallback = new Date();
+  fallback.setHours(0, 0, 0, 0);
+  return fallback;
+}
+
+/** Записує атрибут лише якщо значення змінилось (інакше MutationObserver бачить «зміну» щоразу). */
+function setAttr(node, name, value) {
+  if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+}
+
 /** «сб, 28 листопада» → "2026-11-28" (найближча майбутня дата). */
 function parseSummaryDate(raw) {
   const match = /(\d{1,2})\s+([а-яіїєґ]+)/i.exec(raw ?? "");
@@ -95,8 +121,7 @@ function parseSummaryDate(raw) {
   const month = MONTHS[match[2].toLowerCase()];
   if (month === undefined) return "";
 
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
+  const today = clubToday();
   for (const yearOffset of [0, 1]) {
     const candidate = new Date(today.getFullYear() + yearOffset, month, day);
     if (candidate >= today && candidate - today <= 120 * 864e5) {
@@ -154,7 +179,9 @@ async function categoryIdFor(slug) {
       const { rows } = await listCategories(getClubId());
       categoryCache = new Map(rows.map((row) => [String(row.slug), row.$id]));
     } catch {
-      categoryCache = new Map();
+      // Помилку НЕ кешуємо: раніше порожня Map лишалась до перезавантаження,
+      // і зона «тимчасово недоступна» навіть коли мережа вже повернулась.
+      return "";
     }
   }
   return categoryCache.get(slug) ?? "";
@@ -202,16 +229,25 @@ function paintSeats(busySeatIds) {
 
     const busy = busySeatIds.has(id);
     const selected = node.classList.contains("seat-selected");
+    const pod = node.querySelector(".pod");
+    if (pod) {
+      pod.classList.toggle("fill-[url(#busy-hatch)]", busy);
+      pod.classList.toggle("stroke-signal/70", busy);
+      if (!selected) pod.classList.toggle("fill-background", !busy);
+    }
 
-    if (busy && !selected) {
-      node.classList.add("seat-busy");
-      node.setAttribute("aria-label", `Місце ${id}, зайняте`);
-      node.setAttribute("aria-disabled", "true");
+    // Усі записи — лише при реальній зміні. Раніше aria-label/aria-disabled
+    // перезаписувались щоразу: це породжувало нові мутації → MutationObserver
+    // знову викликав перемальовку → нескінченний цикл (~16 разів/с).
+    if (busy) {
+      if (!node.classList.contains("seat-busy")) node.classList.add("seat-busy");
+      setAttr(node, "aria-label", `Місце ${id}, зайняте`);
+      setAttr(node, "aria-disabled", "true");
       painted += 1;
     } else if (!busy && node.classList.contains("seat-busy")) {
       node.classList.remove("seat-busy");
       node.removeAttribute("aria-disabled");
-      node.setAttribute("aria-label", `Місце ${id}, ${selected ? "обране" : "вільне"}`);
+      setAttr(node, "aria-label", `Місце ${id}, ${selected ? "обране" : "вільне"}`);
     }
   }
   return painted;
@@ -246,8 +282,9 @@ function paintCounter(free, total) {
       container.querySelector(".text-acid") ||
       container.querySelector(".text-gold") ||
       container.querySelector(".text-ice");
-    if (accent && /^\d+$/.test(normalizeText(accent.textContent))) {
-      accent.textContent = String(free);
+    if (accent && /^(?:\d+|—)$/.test(normalizeText(accent.textContent))) {
+      // textContent створює новий вузол → мутація childList; пишемо лише при зміні.
+      if (accent.textContent !== String(free)) accent.textContent = String(free);
     }
 
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
@@ -262,8 +299,8 @@ function paintCounter(free, total) {
       const value = nodes[index].nodeValue || "";
 
       // «/31 вільно» — слеш і число в одному вузлі.
-      if (/\/\s*\d+/.test(value)) {
-        nodes[index].nodeValue = value.replace(/\/\s*\d+/, `/${total}`);
+      if (/\/\s*(?:\d+|—)/.test(value)) {
+        nodes[index].nodeValue = value.replace(/\/\s*(?:\d+|—)/, `/${total}`);
         return;
       }
 
@@ -282,7 +319,7 @@ function paintCounter(free, total) {
   // 1) Екран бронювання: «5/31 вільно».
   for (const node of document.querySelectorAll("div, span")) {
     const text = normalizeText(node.textContent);
-    if (!/^\d+\s*\/\s*\d+\s*вільно$/i.test(text)) continue;
+    if (!/^(?:\d+|—)\s*\/\s*(?:\d+|—)\s*вільно$/i.test(text)) continue;
     if (node.children.length > 2) continue;
     patch(node);
     patched = true;
@@ -311,7 +348,7 @@ function paintCounter(free, total) {
 function paintCounterUnavailable() {
   const patch = (container) => {
     const accent = container.querySelector(".text-acid");
-    if (accent) accent.textContent = "—";
+    if (accent && accent.textContent !== "—") accent.textContent = "—";
 
     const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
     const nodes = [];
@@ -322,8 +359,8 @@ function paintCounterUnavailable() {
     }
     for (let index = 0; index < nodes.length; index += 1) {
       const value = nodes[index].nodeValue || "";
-      if (/\/\s*\d+/.test(value)) {
-        nodes[index].nodeValue = value.replace(/\/\s*\d+/, "/—");
+      if (/\/\s*(?:\d+|—)/.test(value)) {
+        nodes[index].nodeValue = value.replace(/\/\s*(?:\d+|—)/, "/—");
         return;
       }
       const next = nodes[index + 1];
@@ -337,7 +374,7 @@ function paintCounterUnavailable() {
 
   for (const node of document.querySelectorAll("div, span")) {
     const text = normalizeText(node.textContent);
-    if (!/^\d+\s*\/\s*\d+\s*вільно$/i.test(text)) continue;
+    if (!/^(?:\d+|—)\s*\/\s*(?:\d+|—)\s*вільно$/i.test(text)) continue;
     if (node.children.length > 2) continue;
     patch(node);
   }
@@ -360,7 +397,7 @@ const availability = {
   loading: false,
   error: "",
   /** true = дані з сервера ще не підтверджені (показувати «вільне» небезпечно). */
-  unverified: false,
+  unverified: true,
   warnedAt: 0,
   pending: false,
 };
@@ -373,13 +410,14 @@ const availability = {
  * знімаємо позначки, яких сервер не підтвердив.
  */
 function clearFakeBusy() {
+  paintSeats(new Set());
   for (const node of mapSeatNodes()) {
     if (!node.classList.contains("seat-busy")) continue;
     node.classList.remove("seat-busy");
     node.removeAttribute("aria-disabled");
     const id = seatIdOf(node);
     if (id && !node.classList.contains("seat-selected")) {
-      node.setAttribute("aria-label", `Місце ${id}, вільне`);
+      setAttr(node, "aria-label", `Місце ${id}, вільне`);
     }
   }
 }
@@ -399,6 +437,7 @@ export async function refreshAvailability({ force = false } = {}) {
   }
 
   const selection = readSelection();
+  const selectionKey = ({ zoneSlug, date, startHour, hours }) => JSON.stringify([zoneSlug, date, startHour, hours]);
   const clubId = getClubId();
 
   // На екрані бронювання беремо конкретну зону й інтервал; на головній — «зараз».
@@ -414,7 +453,7 @@ export async function refreshAvailability({ force = false } = {}) {
   }
 
   const key = JSON.stringify(params);
-  if (!force && key === lastKey && availability.date) {
+  if (!force && !availability.unverified && key === lastKey && availability.date) {
     // Той самий інтервал — лише перемальовуємо (дешево).
     paintSeats(availability.busySeatIds);
     paintCounter(availability.free, availability.total);
@@ -424,6 +463,13 @@ export async function refreshAvailability({ force = false } = {}) {
   availability.loading = true;
   try {
     const result = await getAvailability(params);
+    if (selectionKey(selection) !== selectionKey(readSelection())) {
+      availability.unverified = true;
+      availability.pending = true;
+      clearFakeBusy();
+      paintCounterUnavailable();
+      return availability;
+    }
 
     /*
      * Зайняті місця визначаємо ДВОМА незалежними способами:
@@ -467,6 +513,9 @@ export async function refreshAvailability({ force = false } = {}) {
     availability.startHour = result.startHour ?? selection.startHour;
     availability.hours = result.hours ?? selection.hours;
     availability.error = "";
+    // Раніше прапорець ставився лише в catch і ніколи не скидався: після ОДНІЄЇ
+    // помилки мережі лічильники показували «—» до перезавантаження.
+    availability.unverified = false;
     lastKey = key;
 
     paintSeats(busySeatIds);
@@ -501,6 +550,33 @@ export async function refreshAvailability({ force = false } = {}) {
 /* ================== створення бронювання ================== */
 
 let busy = false;
+
+const REQUEST_ID_TTL_MS = 10 * 60 * 1000;
+
+function requestIdFor(key) {
+  const storageKey = `cs:req:${key}`;
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(storageKey) || "null");
+    if (saved?.id && Date.now() - saved.ts < REQUEST_ID_TTL_MS) return saved.id;
+  } catch {
+    /* sessionStorage недоступний */
+  }
+  const id = `ui-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+  try {
+    sessionStorage.setItem(storageKey, JSON.stringify({ id, ts: Date.now() }));
+  } catch {
+    /* не критично */
+  }
+  return id;
+}
+
+function forgetRequestId(key) {
+  try {
+    sessionStorage.removeItem(`cs:req:${key}`);
+  } catch {
+    /* не критично */
+  }
+}
 
 /** Дописує бронь у стан бандла, щоб її побачив «ПРОФІЛЬ». */
 function rememberBooking(booking, selection) {
@@ -539,11 +615,14 @@ function rememberBooking(booking, selection) {
 }
 
 async function confirmBooking(event) {
-  if (busy) return;
-  busy = true;
+  // Подію гасимо ЗАВЖДИ, навіть якщо запит уже в польоті. Раніше `if (busy) return`
+  // стояло першим, і другий тап доходив до оригінального обробника бандла, який
+  // показував ФЕЙКОВИЙ успіх без бронювання на сервері.
   event.preventDefault();
   event.stopPropagation();
   event.stopImmediatePropagation();
+  if (busy) return;
+  busy = true;
 
   try {
     const selection = readSelection();
@@ -569,18 +648,25 @@ async function confirmBooking(event) {
       return;
     }
 
+    // Той самий вибір → той самий clientRequestId. Тоді повтор після таймауту
+    // мережі повертає вже створену бронь (ідемпотентність), а не «місце зайняте».
+    const requestKey = [selection.zoneSlug, selection.date, selection.startHour, selection.hours, [...labels].sort().join(",")].join("|");
+    const requestId = requestIdFor(requestKey);
+
     const result = await createBooking({
       categoryId,
       date: selection.date,
       startHour: selection.startHour,
       hours: Math.max(1, selection.hours ?? 1),
       seats: labels,
-      clientRequestId: `ui-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      clientRequestId: requestId,
     });
 
     if (!result?.booking) throw new Error("Сервер не повернув бронювання");
+    forgetRequestId(requestKey);
 
     rememberBooking(result.booking, selection);
+    await refreshAvailability({ force: true });
     showBookingSuccess(result.booking, {
       onClose: () => {
         refreshAvailability({ force: true });
@@ -610,7 +696,12 @@ function isConfirmButton(target) {
   let node = target instanceof Element ? target : null;
   while (node && node !== document.body) {
     if (node.tagName.toLowerCase() === "button") {
-      return normalizeText(node.textContent).toLowerCase().startsWith("підтвердити");
+      // Перехоплюємо лише на екрані бронювання (є блок «ПІДСУМОК»). Інакше
+      // зачіпались би будь-які кнопки «Підтвердити» в інших частинах бандла.
+      return (
+        normalizeText(node.textContent).toLowerCase().startsWith("підтвердити") &&
+        summaryLines().length > 0
+      );
     }
     node = node.parentElement;
   }
@@ -640,6 +731,17 @@ let started = false;
 export function installBookingBridge() {
   if (started) return;
   started = true;
+  document.addEventListener("keydown", (event) => {
+    if ((event.key === "Enter" || event.key === " ") && busySeatTarget(event.target)) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  // React calls this for rendering AND click handling. Demo data never locks seats.
+  window.__csSeatBusy = (id, date, time, hours) =>
+    !availability.unverified && availability.date === date &&
+    availability.startHour === Number(String(time).split(":")[0]) &&
+    availability.hours === hours && availability.busySeatIds.has(id);
 
   /*
    * Діагностика для перевірки наживо: `window.__csDebug()` у консолі показує,
@@ -683,7 +785,7 @@ export function installBookingBridge() {
   /* 2. Перше завантаження + періодичне оновлення (працює завжди). */
   refreshAvailability({ force: true });
   window.setInterval(() => {
-    if (document.visibilityState === "visible") refreshAvailability();
+    if (document.visibilityState === "visible") refreshAvailability({ force: true });
   }, POLL_MS);
 
   /*
@@ -710,8 +812,12 @@ export function installBookingBridge() {
   }, 1000);
 
   /* 3. Realtime: миттєво, коли хтось забронював або скасував. */
+  // Одна бронь на 8 місць × 12 год = 96 подій. Збираємо їх у ОДИН запит
+  // (кожен refresh — це виконання серверної функції).
+  let realtimeTimer = 0;
   subscribeSeatSlots(() => {
-    refreshAvailability({ force: true });
+    window.clearTimeout(realtimeTimer);
+    realtimeTimer = window.setTimeout(() => refreshAvailability({ force: true }), 400);
   }).catch(() => {
     /* без realtime лишається опитування */
   });

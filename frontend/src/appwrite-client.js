@@ -247,6 +247,11 @@ export async function createSessionFromToken(userId, secret) {
 }
 
 /** Поточний користувач; кидає помилку, якщо сесії немає. */
+/** Завершує поточну сесію Appwrite (потрібно, якщо сесія належить іншому акаунту). */
+export async function deleteCurrentSession() {
+  return account.deleteSession("current");
+}
+
 export async function getCurrentUser() {
   return account.get();
 }
@@ -358,7 +363,8 @@ export async function adminChangePassword({ initData, clubId, currentPassword, n
  */
 export async function subscribeSeatSlots(onChange) {
   try {
-    const { Client } = await import("appwrite");
+    // Realtime використовує той самий SDK, який уже імпортовано вище:
+    // окремий динамічний імпорт лише дублював модуль у збірці.
     const realtimeClient = new Client()
       .setEndpoint(endpoint)
       .setProject(projectId);

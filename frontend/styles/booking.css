@@ -347,6 +347,27 @@ h2 {
   text-align: center;
 }
 
+.gate-error {
+  max-width: 34rem;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--signal, #f43f5e);
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--signal, #f43f5e) 14%, transparent);
+  font-size: 0.9rem;
+  line-height: 1.45;
+}
+
+.diag {
+  width: min(100%, 22rem);
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line, #2a2240);
+  border-radius: 10px;
+  background: var(--surface, #151028);
+  text-align: left;
+}
+
 /* ---------- тости ---------- */
 
 #toast {
