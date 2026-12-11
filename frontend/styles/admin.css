@@ -700,6 +700,54 @@
 
 /* ===== Модалки ===== */
 
+.tariff-page, .tariff-section, .tariff-grid {
+  display: grid;
+  gap: 14px;
+}
+
+.tariff-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr));
+}
+
+.tariff-card {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--acid) 5%, var(--card));
+  overflow-wrap: anywhere;
+}
+
+.tariff-card-top, .tariff-amount, .tariff-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.tariff-card-top { justify-content: space-between; align-items: flex-start; }
+.tariff-card h4 { margin: 0; font-size: 15px; }
+.tariff-card p, .tariff-amount span { margin: 0; color: var(--muted-foreground); font-size: 13px; }
+.tariff-amount strong { font-size: 1.3rem; color: var(--acid); }
+.tariff-status {
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted-foreground);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.tariff-status.is-active { color: var(--acid); }
+.tariff-actions button { min-height: 42px; }
+
+@media (max-width: 560px) {
+  .tariff-section { padding: 12px; }
+  .modal-form input:not([type="checkbox"]), .modal-form select, .modal-form textarea { font-size: 16px; }
+  .modal-form .form-actions { flex-wrap: wrap; }
+}
+
 .modal-overlay {
   position: fixed;
   inset: 0;
@@ -716,6 +764,7 @@
   width: 100%;
   max-width: 480px;
   max-height: 80vh;
+  max-height: 80dvh;
   overflow: auto;
   padding: 24px;
   border: 1px solid var(--border);

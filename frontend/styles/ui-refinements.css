@@ -24,5 +24,7 @@
 .qrbix-price-unit{font:10px Manrope,sans-serif;color:#9e96b2}
 .qrbix-price-arrow{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:#ffffff08;color:var(--zone-accent)}
 .qrbix-footer{padding:30px 16px 24px;margin-top:24px;font:10px monospace;letter-spacing:.18em;color:#8f86a4}
+.qrbix-duck{position:absolute;z-index:1;top:64px;right:9%;width:clamp(99px,33%,132px);aspect-ratio:3/4;overflow:hidden;isolation:isolate;border-radius:22px;border:1px solid #d5abff4d;background:#141022;box-shadow:0 12px 36px #080413aa,0 0 25px #ae70ff33}
+.qrbix-duck img{position:absolute;max-width:none;width:205%;left:-56%;top:-32%;mix-blend-mode:screen}
 @media(max-width:360px){.qrbix-price-card{grid-template-columns:minmax(0,1fr) auto;padding:16px 14px;gap:8px}.qrbix-price-arrow{display:none}.qrbix-zone-name{font-size:14px}.qrbix-price-value>span:first-child{font-size:25px}}
 @media(prefers-reduced-motion:reduce){.qrbix-price-card,.qrbix-carousel-dots span{transition:none}}

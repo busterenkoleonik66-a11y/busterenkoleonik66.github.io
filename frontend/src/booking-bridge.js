@@ -204,7 +204,7 @@ function rememberBooking(booking, selection) {
       date: booking.date ?? selection.date,
       time: `${String(booking.startHour ?? selection.startHour ?? 0).padStart(2, "0")}:00`,
       hours: Number(booking.hours ?? selection.hours ?? 0),
-      total: Math.round(Number(booking.totalAmount ?? 0) / 100),
+      total: Number(booking.totalAmount ?? 0) / 100,
       status: "confirmed",
       createdAt: Date.parse(booking.createdAt) || Date.now(),
     },

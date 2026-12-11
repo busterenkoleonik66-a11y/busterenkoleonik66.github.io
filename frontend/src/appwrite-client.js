@@ -295,6 +295,10 @@ export async function listPrices(clubId) {
   return listRows("prices", [Query.equal("clubId", clubId), Query.equal("isActive", true), Query.limit(50)]);
 }
 
+export async function listPricePackages(clubId) {
+  return listRows("price_packages", [Query.equal("clubId", clubId), Query.equal("isActive", true), Query.limit(100)]);
+}
+
 /** Зайняті слоти на дату — для показу вільного/зайнятого. */
 export async function listBookedSlots(clubId, date) {
   return listRows("slots", [

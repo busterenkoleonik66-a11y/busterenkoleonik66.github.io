@@ -114,7 +114,7 @@ function toBundleBooking(booking, { zoneMap, player, phone }) {
     date: toDateOnly(booking.date),
     time: `${String(startHour).padStart(2, "0")}:00`,
     hours: Number(booking.hours ?? 0),
-    total: toHryvnias(booking.totalAmount),
+    total: Number(booking.totalAmount ?? 0) / 100,
     status: BUNDLE_STATUS[booking.status] || "pending",
     createdAt: Date.parse(booking.$createdAt) || Date.now(),
     freeHour: Boolean(booking.freeHour),

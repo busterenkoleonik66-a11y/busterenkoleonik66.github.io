@@ -1,0 +1,1 @@
+function m(r,a,n,i){if(!r)return null;const e=r.pricePerHour*n,o=a.reduce((u,t)=>t.categoryId===r.categoryId&&t.hours===n?Math.min(u,t.price):u,e);return{total:o*i,packageApplied:o<e}}const c=new Intl.NumberFormat("uk-UA",{maximumFractionDigits:2});function l(r){return r==null?"—":c.format(r/100)}export{l as p,m as q};

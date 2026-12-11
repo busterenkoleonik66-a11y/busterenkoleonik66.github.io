@@ -22,12 +22,14 @@ import {
   getCurrentUser,
   listCategories,
   listPrices,
+  listPricePackages,
   listSeats,
   listBookedSlots,
   listMyBookings,
   createBooking,
   cancelBooking,
 } from "./appwrite-client.js";
+import { quoteBooking } from "./pricing.js";
 
 const OPEN_HOUR = 11;
 const CLOSE_HOUR = 23;
@@ -156,12 +158,14 @@ async function loadBookings() {
 }
 
 async function loadCatalogue() {
-  const [{ rows: categories }, { rows: prices }] = await Promise.all([
+  const [{ rows: categories }, { rows: prices }, { rows: packages }] = await Promise.all([
     listCategories(state.clubId),
     listPrices(state.clubId),
+    listPricePackages(state.clubId),
   ]);
   state.categories = categories;
   state.prices = new Map(prices.map((price) => [price.categoryId, price]));
+  state.packages = packages;
 
   state.seats = new Map();
   for (const category of categories) {
@@ -183,7 +187,7 @@ function isSeatBusy(seatId, from, to) {
 }
 
 function pricePerHour(categoryId) {
-  return state.prices.get(categoryId)?.pricePerHour ?? 0;
+  return state.prices.get(categoryId)?.pricePerHour;
 }
 
 /* ---------- рендер ---------- */
@@ -360,12 +364,12 @@ function renderSeats() {
 
 function renderSummary() {
   const hours = state.toHour - state.fromHour;
-  const total = pricePerHour(state.categoryId) * hours * state.selected.length;
+  const quote = quoteBooking(state.prices.get(state.categoryId), state.packages, hours, state.selected.length);
   const category = state.categories.find((c) => c.$id === state.categoryId);
 
   const button = h(
     "button",
-    { className: "primary", disabled: state.busy || !state.selected.length, onClick: submit },
+    { className: "primary", disabled: state.busy || !state.selected.length || !quote, onClick: submit },
     state.busy ? "Створюємо…" : state.selected.length ? "Підтвердити бронювання" : "Обери місце",
   );
 
@@ -377,7 +381,7 @@ function renderSummary() {
       row("Час", `${pad2(state.fromHour)}:00 – ${pad2(state.toHour)}:00 (${hours} год)`),
       row("Місць", String(state.selected.length)),
       row("Оплата", "на місці (онлайн вимкнено)"),
-      row("До сплати", formatMoney(total)),
+      row("До сплати", quote ? formatMoney(quote.total) : "Тариф недоступний"),
     ]),
     button,
   ]);

@@ -198,6 +198,7 @@ function readForm(form, fields) {
 /* ========== Модальне вікно ========== */
 
 let openModal = null;
+let modalTrigger = null;
 
 function closeModal() {
   if (!openModal) return;
@@ -205,6 +206,8 @@ function closeModal() {
   openModal = null;
   document.body.style.overflow = "";
   document.removeEventListener("keydown", onModalKeydown);
+  modalTrigger?.focus();
+  modalTrigger = null;
 }
 
 function onModalKeydown(event) {
@@ -219,20 +222,18 @@ function onModalKeydown(event) {
  */
 function showFormModal({ title, fields = [], submitLabel = "Зберегти", onSubmit }) {
   closeModal();
-  const form = fields.length ? h("form", { className: "modal-form" }) : null;
+  modalTrigger = document.activeElement;
   const submitButton = onSubmit ? h("button", { type: "submit", className: "btn-primary" }, submitLabel) : null;
-
+  const form = fields.length ? h("form", { className: "modal-form" },
+    fields.map(formField),
+    h("div", { className: "form-actions" }, [
+      submitButton,
+      h("button", { type: "button", className: "btn-secondary", onClick: closeModal }, "Скасувати"),
+    ]),
+  ) : null;
   const dialog = h("div", { className: "modal", role: "dialog", "aria-modal": "true", "aria-label": title }, [
     h("h3", {}, title),
-    form
-      ? [
-          ...fields.map(formField),
-          h("div", { className: "form-actions" }, [
-            submitButton,
-            h("button", { type: "button", className: "btn-secondary", onClick: closeModal }, "Скасувати"),
-          ]),
-        ]
-      : null,
+    form,
   ]);
 
   const overlay = h("div", { className: "modal-overlay" }, dialog);
@@ -243,14 +244,15 @@ function showFormModal({ title, fields = [], submitLabel = "Зберегти", o
   if (form && onSubmit) {
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
-      if (submitButton) submitButton.disabled = true;
+      if (submitButton.disabled) return;
+      submitButton.disabled = true;
       try {
         const result = await onSubmit(readForm(form, fields));
-        if (result !== false) closeModal();
+        if (result !== false && openModal === overlay) closeModal();
       } catch (error) {
         showToast(error.message, "error");
       } finally {
-        if (submitButton) submitButton.disabled = false;
+        submitButton.disabled = false;
       }
     });
   }
@@ -605,126 +607,121 @@ async function deleteCategory(id) {
 
 /* ========== Ціни та пакети ========== */
 
+function priceCategoryName(id) {
+  return toRows(state.data.priceCategories).find(category => category.$id === id)?.name || id;
+}
+
+function priceCard({ title, detail, amount, unit, active, actions }) {
+  return h("article", { className: "tariff-card" }, [
+    h("div", { className: "tariff-card-top" }, [
+      h("div", {}, [h("h4", {}, title), detail && h("p", {}, detail)]),
+      h("span", { className: `tariff-status${active ? " is-active" : ""}` }, active ? "Активний" : "Вимкнено"),
+    ]),
+    h("div", { className: "tariff-amount" }, [h("strong", {}, formatMoney(amount)), h("span", {}, unit)]),
+    h("div", { className: "tariff-actions" }, actions),
+  ]);
+}
+
 function renderPrices() {
   const prices = toRows(state.data.prices);
   const packages = toRows(state.data.packages);
+  const missing = toRows(state.data.priceCategories).filter(category =>
+    category.isActive !== false && !prices.some(price => price.categoryId === category.$id));
+  const priceCards = prices.map(price => priceCard({
+    title: priceCategoryName(price.categoryId),
+    amount: price.pricePerHour,
+    unit: "за годину",
+    active: price.isActive,
+    actions: h("button", { className: "btn-secondary", onClick: () => showPriceModal(price) }, "Редагувати"),
+  }));
+  const packageCards = packages.map(pack => priceCard({
+    title: pack.label || `${pack.hours} год`,
+    detail: `${priceCategoryName(pack.categoryId)} · ${pack.hours} год`,
+    amount: pack.price,
+    unit: "за місце",
+    active: pack.isActive,
+    actions: [
+      h("button", { className: "btn-secondary", onClick: () => showPackageModal(pack) }, "Редагувати"),
+      h("button", { className: "btn-sm btn-danger", onClick: () => {
+        if (confirm(`Видалити пакет «${pack.label || pack.$id}»?`)) {
+          void runAction(() => adminApi("delete_package", { id: pack.$id }), "Пакет видалено", "prices");
+        }
+      } }, "Видалити"),
+    ],
+  }));
 
-  return h("div", {}, [
-    h("section", { className: "card" }, [
-      h("h3", {}, "Базові ціни (за годину)"),
-      table(
-        [
-          { label: "Категорія", render: (p) => p.categoryId },
-          { label: "За годину", render: (p) => formatMoney(p.pricePerHour) },
-          { label: "Мін. год", render: (p) => p.minHours },
-          { label: "Макс. год", render: (p) => p.maxHours },
-          { label: "Валюта", render: (p) => p.currency },
-          { label: "Активна", render: (p) => (p.isActive ? "Так" : "Ні") },
-          { label: "Дії", className: "actions", render: (p) => h("button", { className: "btn-sm", onClick: () => showEditPriceModal(p) }, "✏️") },
-        ],
-        prices,
-        "Цін немає",
-      ),
+  return h("div", { className: "tariff-page" }, [
+    h("section", { className: "card tariff-section" }, [
+      h("div", { className: "card-header" }, [
+        h("h3", {}, "Погодинні тарифи"),
+        missing.length ? h("button", { className: "btn-primary", onClick: () => showPriceModal(null, missing) }, "Додати тариф") : null,
+      ]),
+      priceCards.length ? h("div", { className: "tariff-grid" }, priceCards) : h("p", { className: "empty-state" }, "Тарифів ще немає"),
     ]),
-    h("section", { className: "card" }, [
+    h("section", { className: "card tariff-section" }, [
       h("div", { className: "card-header" }, [
         h("h3", {}, "Пакети годин"),
-        h("button", { className: "btn-primary", onClick: showCreatePackageModal }, "+ Додати пакет"),
+        h("button", { className: "btn-primary", disabled: !prices.length, onClick: () => showPackageModal() }, "Додати пакет"),
       ]),
-      table(
-        [
-          { label: "Категорія", render: (p) => p.categoryId },
-          { label: "Годин", render: (p) => p.hours },
-          { label: "Ціна", render: (p) => formatMoney(p.price) },
-          { label: "Назва", render: (p) => p.label },
-          { label: "Порядок", render: (p) => p.sortOrder },
-          { label: "Активний", render: (p) => (p.isActive ? "Так" : "Ні") },
-          {
-            label: "Дії",
-            className: "actions",
-            render: (p) =>
-              h("div", { className: "action-buttons" }, [
-                h("button", { className: "btn-sm", onClick: () => showEditPackageModal(p) }, "✏️"),
-                h(
-                  "button",
-                  {
-                    className: "btn-sm btn-danger",
-                    title: "Видалити пакет",
-                    onClick: () => {
-                      if (!confirm(`Видалити пакет «${p.label || p.$id}»?`)) return;
-                      runAction(() => adminApi("delete_package", { id: p.$id }), "Пакет видалено", "prices");
-                    },
-                  },
-                  "🗑️",
-                ),
-              ]),
-          },
-        ],
-        packages,
-        "Пакетів немає",
-      ),
+      packageCards.length ? h("div", { className: "tariff-grid" }, packageCards) : h("p", { className: "empty-state" }, "Пакетів ще немає"),
     ]),
   ]);
 }
 
-function categoryOptions() {
-  return toRows(state.data.categories).map((category) => ({
-    value: category.$id,
-    label: category.name || category.$id,
-  }));
+function hryvniaField(name, label, kopecks) {
+  return { name, label, type: "number", value: kopecks == null ? "" : kopecks / 100, required: true, min: 0, max: 10000, step: 0.01 };
 }
 
-function showEditPriceModal(price) {
+function showPriceModal(price, missing = []) {
   showFormModal({
-    title: `Редагувати ціну: ${price.categoryId}`,
+    title: price ? `Тариф · ${priceCategoryName(price.categoryId)}` : "Новий тариф",
     fields: [
-      { name: "pricePerHour", label: "За годину (копійки)", type: "number", value: price.pricePerHour ?? 0, min: 0 },
-      { name: "minHours", label: "Мін. годин", type: "number", value: price.minHours ?? 1, min: 1 },
-      { name: "maxHours", label: "Макс. годин", type: "number", value: price.maxHours ?? 24, min: 1 },
-      { name: "isActive", label: "Активна", type: "checkbox", value: price.isActive },
+      price
+        ? { name: "isActive", label: "Активний тариф", type: "checkbox", value: price.isActive }
+        : { name: "categoryId", label: "Категорія", type: "select", required: true,
+            options: missing.map(category => ({ value: category.$id, label: category.name })) },
+      hryvniaField("pricePerHour", "За годину, ₴", price?.pricePerHour),
     ],
-    onSubmit: (values) => runAction(() => adminApi("update_price", { id: price.$id, ...values }), "Оновлено", "prices"),
+    onSubmit: ({ pricePerHour, ...values }) => runAction(
+      () => adminApi(price ? "update_price" : "create_price", {
+        ...values,
+        id: price?.$id,
+        pricePerHour: Math.round(pricePerHour * 100),
+      }),
+      "Тариф збережено",
+      "prices",
+    ),
   });
 }
 
-function showCreatePackageModal() {
+function showPackageModal(pack) {
   const prices = toRows(state.data.prices);
-  if (!prices.length) return showToast("Спочатку створіть ціни", "error");
-
   showFormModal({
-    title: "Новий пакет",
+    title: pack ? `Пакет · ${priceCategoryName(pack.categoryId)}` : "Новий пакет годин",
     fields: [
-      {
-        name: "priceId",
-        label: "Ціна",
-        type: "select",
-        required: true,
-        options: prices.map((price) => ({
-          value: price.$id,
-          label: `${price.categoryId} — ${formatMoney(price.pricePerHour)}/год`,
-        })),
-      },
-      { name: "categoryId", label: "Категорія", type: "select", required: true, options: categoryOptions() },
-      { name: "hours", label: "Годин", type: "number", required: true, min: 1, max: 24 },
-      { name: "price", label: "Ціна пакета (копійки)", type: "number", required: true, min: 0 },
-      { name: "label", label: "Назва", placeholder: "3 години" },
-      { name: "sortOrder", label: "Порядок", type: "number", value: 0, min: 0 },
+      pack
+        ? { name: "isActive", label: "Активний пакет", type: "checkbox", value: pack.isActive }
+        : { name: "priceId", label: "Категорія", type: "select", required: true, options: prices.map(price => ({
+            value: price.$id, label: priceCategoryName(price.categoryId),
+          })) },
+      { name: "label", label: "Назва", value: pack?.label, placeholder: "3 години", maxLength: 60 },
+      { name: "hours", label: "Тривалість, год", type: "number", value: pack?.hours, required: true, min: 1, max: 24 },
+      hryvniaField("price", "Ціна пакета за місце, ₴", pack?.price),
+      { name: "sortOrder", label: "Порядок", type: "number", value: pack?.sortOrder ?? 0, min: 0, max: 1000 },
     ],
-    onSubmit: (values) => runAction(() => adminApi("create_package", values), "Пакет створено", "prices"),
-  });
-}
-
-function showEditPackageModal(pack) {
-  showFormModal({
-    title: `Редагувати пакет: ${pack.label || pack.$id}`,
-    fields: [
-      { name: "hours", label: "Годин", type: "number", value: pack.hours ?? 1, min: 1 },
-      { name: "price", label: "Ціна (копійки)", type: "number", value: pack.price ?? 0, min: 0 },
-      { name: "label", label: "Назва", value: pack.label ?? "" },
-      { name: "sortOrder", label: "Порядок", type: "number", value: pack.sortOrder ?? 0 },
-      { name: "isActive", label: "Активний", type: "checkbox", value: pack.isActive },
-    ],
-    onSubmit: (values) => runAction(() => adminApi("update_package", { id: pack.$id, ...values }), "Оновлено", "prices"),
+    onSubmit: ({ price, priceId, ...values }) => {
+      const categoryId = pack?.categoryId ?? prices.find(rate => rate.$id === priceId)?.categoryId;
+      if (toRows(state.data.packages).some(existing =>
+        existing.$id !== pack?.$id && existing.categoryId === categoryId && existing.hours === values.hours)) {
+        showToast("Для цієї категорії вже є пакет на стільки годин", "error");
+        return false;
+      }
+      return runAction(() => adminApi(pack ? "update_package" : "create_package", {
+        ...values,
+        ...(pack ? { id: pack.$id } : { priceId, categoryId }),
+        price: Math.round(price * 100),
+      }), "Пакет збережено", "prices");
+    },
   });
 }
 
@@ -1069,12 +1066,14 @@ async function loadCategories() {
   state.data.categories = await adminApi("categories", withClub(), "GET");
 }
 async function loadPrices() {
-  const [prices, packages] = await Promise.all([
+  const [prices, packages, categories] = await Promise.all([
     adminApi("prices", withClub(), "GET"),
     adminApi("packages", withClub(), "GET"),
+    adminApi("categories", withClub(), "GET"),
   ]);
   state.data.prices = prices;
   state.data.packages = packages;
+  state.data.priceCategories = categories;
 }
 async function loadClients() {
   state.data.clients = await adminApi("clients", withClub(), "GET");

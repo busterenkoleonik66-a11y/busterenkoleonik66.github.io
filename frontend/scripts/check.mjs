@@ -238,7 +238,7 @@ for (const file of codeFiles) {
     const used = codeFiles
       .filter((other) => other !== file)
       .some((other) => new RegExp(`(^|[^A-Za-z0-9_$.])${name.replace(/\$/g, "\\$")}([^A-Za-z0-9_$]|$)`).test(read(other)))
-      || ["scripts/check.mjs", "scripts/smoke.mjs"].some((other) =>
+      || ["app.js", "scripts/check.mjs", "scripts/smoke.mjs"].some((other) =>
         new RegExp(`(^|[^A-Za-z0-9_$.])${name.replace(/\$/g, "\\$")}([^A-Za-z0-9_$]|$)`).test(read(other)),
       );
 
