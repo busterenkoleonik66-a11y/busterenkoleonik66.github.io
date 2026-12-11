@@ -81,6 +81,7 @@ function apiError(message, { code = "APPWRITE_ERROR", status = 0, details } = {}
  */
 async function tablesRequest(path, options = {}) {
   const response = await fetch(`${TABLESDB_BASE}${path}`, {
+    signal: AbortSignal.timeout?.(12000),
     ...options,
     credentials: "include",
     headers: { ...apiHeaders(), ...(options.headers || {}) },
@@ -172,6 +173,7 @@ const API_FUNCTION = "api";
  */
 export async function callFunction(functionId, payload = {}, { method = "POST", path = "/" } = {}) {
   const response = await fetch(`${endpoint}/functions/${functionId}/executions`, {
+    signal: AbortSignal.timeout?.(25000),
     method: "POST",
     credentials: "include",
     headers: apiHeaders(),
@@ -264,6 +266,7 @@ export async function listCategories(clubId) {
     Query.equal("clubId", clubId),
     Query.equal("isActive", true),
     Query.orderAsc("sortOrder"),
+    Query.limit(200),
   ]);
 }
 
@@ -292,11 +295,20 @@ export async function listSeats(clubId, categoryId) {
 
 /** Ціна категорії (публічне читання). */
 export async function listPrices(clubId) {
-  return listRows("prices", [Query.equal("clubId", clubId), Query.equal("isActive", true), Query.limit(50)]);
+  return listRows("prices", [Query.equal("clubId", clubId), Query.equal("isActive", true), Query.limit(200)]);
 }
 
 export async function listPricePackages(clubId) {
-  return listRows("price_packages", [Query.equal("clubId", clubId), Query.equal("isActive", true), Query.limit(100)]);
+  const rows = [];
+  let page;
+  do {
+    page = await listRows("price_packages", [
+      Query.equal("clubId", clubId), Query.equal("isActive", true), Query.orderAsc("$id"),
+      Query.limit(100), Query.offset(rows.length),
+    ]);
+    rows.push(...page.rows);
+  } while (page.rows.length === 100 && rows.length < page.total);
+  return { rows, total: page.total };
 }
 
 /** Зайняті слоти на дату — для показу вільного/зайнятого. */
@@ -356,7 +368,7 @@ export async function adminChangePassword({ initData, clubId, currentPassword, n
 /* ========== Realtime (миттєве оновлення карти місць) ========== */
 
 /**
- * Підписка на зміни місць і зайнятості у реальному часі.
+ * Підписка на зміни публічних даних клубу.
  *
  * Канал TablesDB: `tablesdb.<db>.tables.<table>.rows`.
  * Потрібен саме SDK `appwrite` (Realtime працює через WebSocket), тому
@@ -366,7 +378,7 @@ export async function adminChangePassword({ initData, clubId, currentPassword, n
  * @param {(event: { events: string[], payload: object }) => void} onChange
  * @returns {Promise<() => void>} функція відписки; безпечна для виклику
  */
-export async function subscribeSeatChanges(onChange) {
+export function subscribeClubChanges(tables, onChange) {
   try {
     // Realtime використовує той самий SDK, який уже імпортовано вище:
     // окремий динамічний імпорт лише дублював модуль у збірці.
@@ -375,8 +387,8 @@ export async function subscribeSeatChanges(onChange) {
       .setProject(projectId);
 
     return realtimeClient.subscribe(
-      ["slots", "seats"].map(table => `tablesdb.${databaseId}.tables.${table}.rows`),
-      (event) => onChange(event),
+      tables.map(table => `tablesdb.${databaseId}.tables.${table}.rows`),
+      onChange,
     );
   } catch (error) {
     console.warn("[Cybersfera] Realtime недоступний, працює опитування:", error?.message ?? error);

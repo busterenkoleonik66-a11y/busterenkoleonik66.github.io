@@ -15,16 +15,6 @@ export const APPWRITE_CONFIG = {
 };
 
 /**
- * Ключ localStorage, у який `appwrite-bootstrap.js` кладе стан для UI.
- *
- * Це контракт із заздалегідь зібраним UI-бандлом `vendor/app.bundle.js`:
- * бандл сам читає саме цей ключ (`localStorage.getItem("qrbix:v1")`)
- * у своєму useEffect і мерджить значення поверх демо-даних. Зміна ключа
- * без перезбирання бандла розірве зв'язок bootstrap → UI.
- */
-export const BUNDLE_STATE_KEY = "qrbix:v1";
-
-/**
  * Перевіряє, чи заповнені обов'язкові змінні оточення.
  * @returns {boolean} true, якщо конфігурація повна.
  */

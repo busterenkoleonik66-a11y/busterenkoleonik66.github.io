@@ -100,11 +100,9 @@ for (const page of PAGES) {
     check(`${page} → ${clean}`, existsSync(resolve(dirname(rel(page)), clean)));
   }
 }
-// Запуск іде через boot.js: він спершу готує РЕАЛЬНІ дані (bootstrap), а потім
-// завантажує оригінальний UI-бандл. Прямих тегів app.js/bootstrap в index.html
-// більше немає — інакше бандл стартував би з демо-станом.
+// Публічний екран стартує паралельно з перевіркою Telegram-сесії.
 check("index.html підключає точку запуску boot.js", read("index.html").includes("src/boot.js"));
-check("boot.js готує дані перед UI", read("src/boot.js").includes("bootstrapOnce"));
+check("boot.js запускає перевірку Telegram-сесії", read("src/boot.js").includes("bootstrapAccount"));
 check("boot.js запускає оригінальний UI-бандл", read("src/boot.js").includes("app.js"));
 
 /* ===== 3. Контракт із legacy-бандлом ===== */
@@ -116,8 +114,6 @@ check("стилі UI (app.css) на місці", existsSync(rel("app.css")));
 
 if (existsSync(rel(BUNDLE))) {
   const bundle = read(BUNDLE);
-  const stateKey = read("src/config.js").match(/BUNDLE_STATE_KEY\s*=\s*"([^"]+)"/)?.[1];
-  check(`ключ стану "${stateKey}" зашитий у бандлі`, Boolean(stateKey) && bundle.includes(stateKey));
 
   for (const zone of BUNDLE_ZONES) {
     check(`zone "${zone}" підтримується бандлом`, bundle.includes(`${zone}:{id:"${zone}"`));
@@ -126,7 +122,7 @@ if (existsSync(rel(BUNDLE))) {
   for (const status of BUNDLE_STATUSES) {
     check(`status "${status}" підтримується бандлом`, statusMap.includes(`${status}:{label`));
   }
-  check("бандл читає стан із localStorage", bundle.includes("localStorage.getItem"));
+  check("бандл застосовує стан лише після авторизації", bundle.includes("qrbix-account-ready"));
 
   const externalRefs = [...bundle.matchAll(/new URL\("([^"]+)",\s*import\.meta\.url\)/g)].map((m) => m[1]);
   for (const ref of externalRefs) {

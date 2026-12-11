@@ -101,8 +101,7 @@ try {
     check(`${target.replace(origin, "")} непорожній`, body.byteLength > 0, `${body.byteLength} байт`);
   }
 
-  // UI-бандл (app.js) у збірці стає чанком assets/main-*.js — перевіряємо, що
-  // в ньому справді зашитий ключ стану, який читає bootstrap.
+  // Перевіряємо, що точка запуску завантажує UI та обробляє авторизацію.
   const indexHtml = pagesHtml.find((item) => item.page === "index.html").html;
   const entry = indexHtml.match(/src="(\.?\/?assets\/main-[^"]+)"/)?.[1];
   check("index.html підключає точку запуску", Boolean(entry));
@@ -113,7 +112,7 @@ try {
     check("точка запуску динамічно вантажить UI-бандл", Boolean(bundleChunk));
     if (bundleChunk) {
       const bundle = await (await fetch(new URL(`assets/${bundleChunk}`, `${origin}/`))).text();
-      check("UI-бандл містить ключ стану", bundle.includes("qrbix:v1"));
+      check("UI-бандл обробляє авторизований стан", bundle.includes("qrbix-account-ready"));
     }
   }
 

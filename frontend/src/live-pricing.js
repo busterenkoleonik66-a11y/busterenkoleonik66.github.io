@@ -1,55 +1,70 @@
-import { listCategories, listPrices, listPricePackages } from "./appwrite-client.js";
+import { listCategories, listPrices, listPricePackages, subscribeClubChanges } from "./appwrite-client.js";
 import { getClubId } from "./club-id.js";
-
-const ZONE_BY_SLUG = {
-  "pc-comfort": "standard",
-  "pc-vip": "vip",
-  racing: "racing",
-  playstation: "ps5",
-  vr: "vr",
-  lounge: "lounge",
-};
+import { categoryLayout } from "./seat-map.js";
 
 const listeners = new Set();
-let snapshot = { rates: {}, packages: [] };
+let snapshot = { categories: [], rates: {}, packages: [], status: "loading" };
 let inFlight;
+let refreshAgain = false;
 let timer;
+let realtimeTimer;
+let unsubscribe;
 
-function refreshPricing() {
-  if (inFlight) return;
+function publish(next) {
+  snapshot = next;
+  for (const listener of listeners) listener();
+}
+
+export function refreshPricing() {
+  if (inFlight) {
+    refreshAgain = true;
+    return inFlight;
+  }
+
   const clubId = getClubId();
   inFlight = Promise.all([listCategories(clubId), listPrices(clubId), listPricePackages(clubId)])
-    .then(([categories, prices, packages]) => {
-      const byCategory = new Map(prices.rows.map(price => [price.categoryId, price]));
-      const rates = {};
-      for (const category of categories.rows) {
-        const zone = ZONE_BY_SLUG[category.slug];
-        const price = byCategory.get(category.$id);
-        if (zone && price) rates[zone] = price;
-      }
-      snapshot = { rates, packages: packages.rows };
-      for (const listener of listeners) listener();
+    .then(([categories, prices, packages]) => publish({
+      categories: categories.rows.map(row => ({ ...row, layout: categoryLayout(row.slug) })),
+      rates: Object.fromEntries(prices.rows.map(price => [price.categoryId, price])),
+      packages: packages.rows,
+      status: "ready",
+    }))
+    .catch(error => {
+      if (snapshot.status !== "ready") publish({ ...snapshot, status: "error" });
+      console.warn("[QRBIX] Catalogue:", error.message);
     })
-    .catch(error => console.warn("[QRBIX] Не вдалося оновити тарифи:", error.message))
-    .finally(() => { inFlight = null; });
+    .finally(() => {
+      inFlight = null;
+      if (refreshAgain) {
+        refreshAgain = false;
+        if (listeners.size) void refreshPricing();
+      }
+    });
+  return inFlight;
 }
 
 function refreshWhenVisible() {
-  if (!document.hidden) refreshPricing();
+  if (!document.hidden) void refreshPricing();
 }
 
 export function subscribePricing(listener) {
   listeners.add(listener);
   if (listeners.size === 1) {
-    refreshPricing();
+    void refreshPricing();
     timer = setInterval(refreshWhenVisible, 15000);
     document.addEventListener("visibilitychange", refreshWhenVisible);
+    unsubscribe = subscribeClubChanges(["categories", "prices", "price_packages"], () => {
+      clearTimeout(realtimeTimer);
+      realtimeTimer = setTimeout(refreshWhenVisible, 200);
+    });
   }
   return () => {
     listeners.delete(listener);
     if (!listeners.size) {
       clearInterval(timer);
+      clearTimeout(realtimeTimer);
       document.removeEventListener("visibilitychange", refreshWhenVisible);
+      unsubscribe?.();
     }
   };
 }

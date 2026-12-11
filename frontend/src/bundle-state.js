@@ -110,6 +110,7 @@ function toBundleBooking(booking, { zoneMap, player, phone }) {
     player: booking.customerName || player,
     phone: booking.customerPhone || booking.phone || phone || "",
     zone: zoneMap.get(booking.categoryId) || zoneMap.get(booking.zone) || "standard",
+    categoryName: booking.categoryName || "",
     seats: toSeats(booking),
     date: toDateOnly(booking.date),
     time: `${String(startHour).padStart(2, "0")}:00`,
@@ -125,8 +126,7 @@ function toBundleBooking(booking, { zoneMap, player, phone }) {
 }
 
 /**
- * Стан для localStorage (ключ `cybersfera:v1`).
- * Бандл мерджить ці поля поверх своїх демо-даних.
+ * Стан профілю для поточної перевіреної сесії.
  *
  * @param {{ categories?: object[], bookings?: object[], user?: object, profile?: object }} input
  */
@@ -139,5 +139,6 @@ export function buildBundleState({ categories = [], bookings = [], user = {}, pr
     bookings: bookings.map((booking) => toBundleBooking(booking, { zoneMap, player: nick, phone })),
     bonus: toHryvnias(profile.balance),
     nick,
+    displayName: user?.name || "",
   };
 }

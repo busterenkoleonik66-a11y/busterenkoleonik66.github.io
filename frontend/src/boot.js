@@ -1,34 +1,7 @@
-/**
- * Точка запуску застосунку.
- *
- * Порядок КРИТИЧНИЙ:
- *   1. авторизація Telegram → сесія Appwrite → РЕАЛЬНІ дані клубу в localStorage;
- *   2. і лише потім завантажуємо UI-бандл (`app.js`).
- *
- * Чому саме так: бандл читає стан (`cybersfera:v1`) один раз під час старту.
- * Якщо запустити його паралельно з авторизацією, він читає порожній/старий
- * стан і бере СВОЇ вбудовані демо-бронювання — тоді карта показує фальшиво
- * зайняті місця. Тепер бандл стартує вже з реальними даними.
- *
- * Якщо мережа не відповіла — не блокуємо застосунок: через таймаут
- * запускаємо UI, а міст (`booking-bridge`) підтягне зайнятість із сервера.
- */
-
-import { bootstrapOnce } from "./appwrite-bootstrap.js";
+import { bootstrapAccount } from "./appwrite-bootstrap.js";
+import { installBookingBridge } from "./booking-bridge.js";
 import "../styles/ui-refinements.css";
 
-/** Готує дані, потім запускає UI. */
-async function start() {
-  try {
-    // `bootstrapOnce` сам обмежений таймаутом (8 с). Раніше тут був ще один,
-    // КОРОТШИЙ таймаут (6 с): UI стартував зі старим станом, а свіжі дані
-    // записувались у localStorage, коли їх уже ніхто не читав.
-    await bootstrapOnce;
-  } catch (error) {
-    console.warn("[Cybersfera] bootstrap перед UI не вдався:", error?.message ?? error);
-  }
-
-  await import("../app.js");
-}
-
-start();
+installBookingBridge();
+window.qrbixAuthReady = bootstrapAccount();
+void import("../app.js");

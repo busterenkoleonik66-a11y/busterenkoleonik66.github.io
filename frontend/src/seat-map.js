@@ -20,6 +20,20 @@ const DB_PREFIX_TO_MAP = {
   LNG: "L",
 };
 
+const LAYOUT_BY_SLUG = {
+  "pc-comfort": "standard",
+  "pc-vip": "vip",
+  racing: "racing",
+  playstation: "ps5",
+  vr: "vr",
+  lounge: "lounge",
+};
+
+/** Зіставляє категорію з готовим планом приміщення, якщо він існує. */
+export function categoryLayout(slug) {
+  return Object.hasOwn(LAYOUT_BY_SLUG, slug) ? LAYOUT_BY_SLUG[slug] : null;
+}
+
 /**
  * Мітка в базі → id на карті.
  * @param {string} label напр. "PKC-04"

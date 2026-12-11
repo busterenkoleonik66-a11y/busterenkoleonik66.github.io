@@ -220,11 +220,11 @@ function onModalKeydown(event) {
  *
  * @param {{ title: string, fields?: object[], submitLabel?: string, onSubmit?: (values: object) => Promise<unknown>|unknown }} options
  */
-function showFormModal({ title, detail, fields = [], submitLabel = "Зберегти", onSubmit }) {
+function showFormModal({ title, detail, fields = [], submitLabel = "Зберегти", destructive = false, onSubmit }) {
   closeModal();
   modalTrigger = document.activeElement;
-  const submitButton = onSubmit ? h("button", { type: "submit", className: "btn-primary" }, submitLabel) : null;
-  const form = fields.length ? h("form", { className: "modal-form" },
+  const submitButton = onSubmit ? h("button", { type: "submit", className: destructive ? "btn-sm btn-danger" : "btn-primary" }, submitLabel) : null;
+  const form = onSubmit ? h("form", { className: "modal-form" },
     fields.map(formField),
     h("div", { className: "form-actions" }, [
       submitButton,
@@ -262,7 +262,8 @@ function showFormModal({ title, detail, fields = [], submitLabel = "Зберег
   document.body.append(overlay);
   document.addEventListener("keydown", onModalKeydown);
   openModal = overlay;
-  overlay.querySelector("input, select, textarea, button")?.focus();
+  const initialFocus = destructive ? form?.querySelector('[type="button"]') : overlay.querySelector("input, select, textarea, button");
+  initialFocus?.focus();
 }
 
 /* ========== Вкладки ========== */
@@ -481,8 +482,14 @@ async function cancelBookingAdmin(bookingId) {
 /* ========== Місця ========== */
 
 function removeSeatsFromAdmin(seats) {
-  if (!seats.length || !confirm(`Видалити місць: ${seats.length}? Місця з чинними бронюваннями захищені.`)) return;
-  return runAction(() => adminApi("delete_seats", { ids: seats.map(seat => seat.$id) }), "Місця видалено", "seats");
+  if (!seats.length) return;
+  showFormModal({
+    title: `Видалити місця (${seats.length})?`,
+    detail: "Місця з чинними бронюваннями захищені.",
+    submitLabel: "Видалити",
+    destructive: true,
+    onSubmit: () => runAction(() => adminApi("delete_seats", { ids: seats.map(seat => seat.$id) }), "Місця видалено", "seats"),
+  });
 }
 
 function renderSeatGroup({ category, seats }, canManage) {
@@ -556,7 +563,7 @@ function showEditSeatModal(seat) {
 }
 
 function showCreateSeatModal() {
-  const categories = toRows(state.data.categories).filter(category => category.isActive !== false);
+  const categories = toRows(state.data.seatCategories).filter(category => category.isActive !== false);
   if (!categories.length) return showToast("Спочатку створи активну категорію", "error");
 
   showFormModal({
@@ -584,50 +591,51 @@ function showCreateSeatModal() {
 
 function renderCategories() {
   const categories = toRows(state.data.categories);
-  return h("div", {}, [
+  const canDeleteAll = state.data.categories?.canDeleteCategories === true;
+  return h("div", { className: "tariff-page" }, [
     toolbar(
       "Категорії / Зали",
       h("button", { className: "btn-primary", onClick: showCreateCategoryModal }, "+ Додати категорію"),
+      canDeleteAll && categories.length ? h("button", { className: "btn-sm btn-danger", onClick: () => deleteCategories(categories) }, "Видалити всі категорії") : null,
     ),
-    table(
-      [
-        { label: "Назва", render: (c) => c.name },
-        { label: "Slug", className: "font-mono", render: (c) => c.slug },
-        { label: "Тип", render: (c) => c.kind },
-        { label: "Код", className: "font-mono", render: (c) => c.shortCode },
-        { label: "Колір", render: (c) => h("span", { className: "color-swatch", style: { background: c.color } }) },
-        { label: "Порядок", render: (c) => c.sortOrder },
-        { label: "Активна", render: (c) => badge(c.isActive ? "status-active" : "status-inactive", c.isActive ? "Так" : "Ні") },
-        {
-          label: "Дії",
-          className: "actions",
-          render: (c) =>
-            h("div", { className: "action-buttons" }, [
-              h("button", { className: "btn-sm", onClick: () => showEditCategoryModal(c) }, "✏️"),
-              h("button", { className: "btn-sm btn-danger", onClick: () => deleteCategory(c.$id) }, "🗑️"),
-            ]),
-        },
-      ],
-      categories,
-      "Категорій немає",
-    ),
+    categories.length ? h("div", { className: "tariff-grid" }, categories.map(category => h("article", { className: "tariff-card" }, [
+      h("div", { className: "tariff-card-top" }, [
+        h("h4", {}, category.name),
+        h("span", { className: `tariff-status${category.isActive ? " is-active" : ""}` }, category.isActive ? "Активна" : "Прихована"),
+      ]),
+      h("p", { className: "font-mono" }, `${category.slug} · ${category.shortCode?.toUpperCase() || "—"}`),
+      category.description ? h("p", {}, category.description) : null,
+      h("div", { className: "tariff-actions" }, [
+        h("button", { className: "btn-secondary", onClick: () => showEditCategoryModal(category) }, "Редагувати"),
+        h("button", { className: "btn-sm btn-danger", onClick: () => deleteCategories([category]) }, "Видалити"),
+      ]),
+    ]))) : h("p", { className: "empty-state" }, "Категорій немає"),
   ]);
 }
+
+const CATEGORY_KINDS = [
+  { value: "pc", label: "ПК" },
+  { value: "console", label: "Консолі" },
+  { value: "vr", label: "VR" },
+  { value: "racing", label: "Симулятори" },
+  { value: "other", label: "Інше" },
+];
 
 function showCreateCategoryModal() {
   showFormModal({
     title: "Нова категорія",
     fields: [
-      { name: "name", label: "Назва", required: true },
-      { name: "slug", label: "Slug", required: true },
+      { name: "name", label: "Назва", required: true, maxLength: 80 },
+      { name: "slug", label: "Slug", required: true, maxLength: 64, pattern: "[a-z0-9]+(?:-[a-z0-9]+)*" },
       {
         name: "kind",
         label: "Тип",
         type: "select",
         value: "pc",
-        options: ["pc", "console", "vr", "racing", "other"].map((value) => ({ value, label: value })),
+        options: CATEGORY_KINDS,
       },
-      { name: "shortCode", label: "Короткий код (2–4 символи)", required: true, maxlength: 4 },
+      { name: "shortCode", label: "Короткий код (2–4 латинські літери)", required: true, maxLength: 4, pattern: "[A-Za-z]{2,4}" },
+      { name: "description", label: "Опис для мініапки", type: "textarea", maxLength: 500 },
       { name: "color", label: "Колір", type: "color", value: "#7C5CFF" },
       { name: "sortOrder", label: "Порядок", type: "number", value: 0, min: 0 },
     ],
@@ -639,7 +647,9 @@ function showEditCategoryModal(category) {
   showFormModal({
     title: `Редагувати: ${category.name}`,
     fields: [
-      { name: "name", label: "Назва", value: category.name },
+      { name: "name", label: "Назва", value: category.name, required: true, maxLength: 80 },
+      { name: "kind", label: "Тип", type: "select", value: category.kind, options: CATEGORY_KINDS },
+      { name: "description", label: "Опис для мініапки", type: "textarea", value: category.description, maxLength: 500 },
       { name: "color", label: "Колір", type: "color", value: category.color || "#7C5CFF" },
       { name: "sortOrder", label: "Порядок", type: "number", value: category.sortOrder ?? 0 },
       { name: "isActive", label: "Активна", type: "checkbox", value: category.isActive },
@@ -648,9 +658,18 @@ function showEditCategoryModal(category) {
   });
 }
 
-async function deleteCategory(id) {
-  if (!confirm("Видалити категорію? Це неможливо, якщо є місця.")) return;
-  await runAction(() => adminApi("delete_category", { id }), "Видалено", "categories");
+function deleteCategories(categories) {
+  const ids = categories.map(category => category.$id);
+  const cascade = state.data.categories?.canDeleteCategories === true;
+  showFormModal({
+    title: ids.length === 1 ? `Видалити «${categories[0].name}»?` : `Видалити категорії (${ids.length})?`,
+    detail: cascade ? "Місця, тарифи та пакети цих категорій також буде видалено. Чинні бронювання захищені." : null,
+    submitLabel: "Видалити",
+    destructive: true,
+    onSubmit: () => runAction(() => cascade
+      ? adminApi("delete_categories", { ids })
+      : adminApi("delete_category", { id: ids[0] }), "Категорії видалено", "categories"),
+  });
 }
 
 /* ========== Ціни та пакети ========== */
@@ -724,8 +743,13 @@ function renderPrices() {
 }
 
 function deletePrices(prices) {
-  if (!confirm(`Видалити тарифів: ${prices.length}, разом із відповідними пакетами годин?`)) return;
-  return runAction(() => adminApi("delete_prices", { ids: prices.map(price => price.$id) }), "Тарифи видалено", "prices");
+  showFormModal({
+    title: `Видалити тарифи (${prices.length})?`,
+    detail: "Відповідні пакети годин також буде видалено.",
+    submitLabel: "Видалити",
+    destructive: true,
+    onSubmit: () => runAction(() => adminApi("delete_prices", { ids: prices.map(price => price.$id) }), "Тарифи видалено", "prices"),
+  });
 }
 
 function hryvniaField(name, label, kopecks) {
@@ -1117,7 +1141,7 @@ async function loadSeats() {
   const inventory = await adminApi("seats", { clubId }, "GET");
   if (Array.isArray(inventory.groups) && inventory.inventoryLimit) {
     state.data.seats = inventory.groups;
-    state.data.categories = inventory.groups.map(group => group.category).filter(Boolean);
+    state.data.seatCategories = inventory.groups.map(group => group.category).filter(Boolean);
     state.data.inventoryLimit = inventory.inventoryLimit;
     return;
   }
@@ -1126,7 +1150,7 @@ async function loadSeats() {
     const { rows } = await listSeats(clubId, category.$id);
     return { category, seats: rows };
   }));
-  state.data.categories = categories;
+  state.data.seatCategories = categories;
   state.data.seats = groups;
 }
 async function loadCategories() {
@@ -1181,7 +1205,7 @@ function selectTab(tabId, { force = false } = {}) {
   const tab = tabById(tabId);
   state.activeTab = tab.id;
   render();
-  if (force || state.errors[tab.id] || state.data[tab.key] === undefined) loadTab(tab);
+  if (force || ["categories", "seats", "prices"].includes(tab.id) || state.errors[tab.id] || state.data[tab.key] === undefined) loadTab(tab);
 }
 
 /** Перезавантаження конкретної вкладки (після дій у ній). */
