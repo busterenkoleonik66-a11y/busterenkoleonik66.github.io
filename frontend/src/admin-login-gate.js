@@ -113,13 +113,13 @@ function renderForm(state) {
   const subs = {
     bootstrap:
       "Одноразове налаштування. Введи тимчасовий пароль — після входу система попросить встановити постійний.",
-    login: "Введи пароль адміністратора клубу Cybersfera.",
+    login: "Введи пароль адміністратора клубу QRBIX.",
     change:
       "Ти увійшов із тимчасовим паролем. Щоб відкрити панель, встанови постійний пароль.",
   };
 
   card.append(
-    el("div", "cs-gate__mark", "C"),
+    el("div", "cs-gate__mark", "Q"),
     el("h1", "cs-gate__title", titles[mode]),
     el("p", "cs-gate__sub", subs[mode]),
   );
@@ -305,7 +305,7 @@ export async function mountAdmin() {
     renderForm({ mode: "login" });
   } catch (error) {
     // Статус не отримали — це не «немає прав», а збій зв'язку.
-    console.warn("[Cybersfera] admin status:", error?.message ?? error);
+    console.warn("[QRBIX] admin status:", error?.message ?? error);
     renderForm({
       mode: "login",
       error: "Не вдалося перевірити доступ. Спробуй ще раз або онови сторінку.",
