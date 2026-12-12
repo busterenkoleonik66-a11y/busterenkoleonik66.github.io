@@ -1,9 +1,10 @@
-import { listCategories, listPrices, listPricePackages, subscribeClubChanges } from "./appwrite-client.js";
+import { clubPage } from "./club-page.js";
+import { readClubSettings, listCategories, listPrices, listPricePackages, subscribeClubChanges } from "./appwrite-client.js";
 import { getClubId } from "./club-id.js";
 import { categoryLayout } from "./seat-map.js";
 
 const listeners = new Set();
-let snapshot = { categories: [], rates: {}, packages: [], status: "loading" };
+let snapshot = { page: clubPage({ workingHours: {home: {showHours:false, promos:[]}} }), categories: [], rates: {}, packages: [], status: "loading" };
 let inFlight;
 let refreshAgain = false;
 let timer;
@@ -22,8 +23,9 @@ export function refreshPricing() {
   }
 
   const clubId = getClubId();
-  inFlight = Promise.all([listCategories(clubId), listPrices(clubId), listPricePackages(clubId)])
-    .then(([categories, prices, packages]) => publish({
+  inFlight = Promise.all([listCategories(clubId), listPrices(clubId), listPricePackages(clubId), readClubSettings(clubId).catch(() => null)])
+    .then(([categories, prices, packages, settings]) => publish({
+      page: settings ? clubPage(settings) : snapshot.page,
       categories: categories.rows.map(row => ({ ...row, layout: categoryLayout(row.slug) })),
       rates: Object.fromEntries(prices.rows.map(price => [price.categoryId, price])),
       packages: packages.rows,
@@ -53,7 +55,7 @@ export function subscribePricing(listener) {
     void refreshPricing();
     timer = setInterval(refreshWhenVisible, 15000);
     document.addEventListener("visibilitychange", refreshWhenVisible);
-    unsubscribe = subscribeClubChanges(["categories", "prices", "price_packages"], () => {
+    unsubscribe = subscribeClubChanges(["categories", "prices", "price_packages", "settings"], () => {
       clearTimeout(realtimeTimer);
       realtimeTimer = setTimeout(refreshWhenVisible, 200);
     });

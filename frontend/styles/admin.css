@@ -829,3 +829,9 @@
   margin: 0;
   font-size: 2rem;
 }
+
+.home-editor, .home-offers, .home-offers .card {display:grid; grid-template-columns:minmax(0,1fr); gap:14px; min-width:0}
+.home-editor p,.home-editor h2 {margin:0}
+.home-editor p {font-size:14px;opacity:.78}
+.home-editor input:not([type=checkbox]), .home-editor select,.home-editor textarea {width:100%; min-width:0}
+.home-editor > button {justify-self:start}

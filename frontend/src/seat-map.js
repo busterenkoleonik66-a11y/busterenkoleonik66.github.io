@@ -47,7 +47,3 @@ export function labelToSeatId(label) {
   return `${prefix}${match[2].padStart(2, "0")}`;
 }
 
-/** Чи зайняте місце в цьому інтервалі (за відповіддю сервера). */
-export function isSeatBusy(seatId, busySeatIds) {
-  return busySeatIds instanceof Set ? busySeatIds.has(seatId) : false;
-}

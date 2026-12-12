@@ -311,14 +311,6 @@ export async function listPricePackages(clubId) {
   return { rows, total: page.total };
 }
 
-/** Зайняті слоти на дату — для показу вільного/зайнятого. */
-export async function listBookedSlots(clubId, date) {
-  return listRows("slots", [
-    Query.equal("clubId", clubId),
-    Query.equal("date", date),
-    Query.limit(500),
-  ]);
-}
 
 /**
  * Доступність місць — ЄДИНЕ ДЖЕРЕЛО ПРАВДИ (серверний маршрут `availability`).
@@ -422,4 +414,9 @@ export async function createBooking(params) {
  */
 export async function cancelBooking(bookingId, reason) {
   return callFunction(API_FUNCTION, reason ? { bookingId, reason } : { bookingId }, { path: "cancel-booking" });
+}
+
+export async function readClubSettings(clubId) {
+  const { rows } = await listRows("settings", [Query.equal("clubId", clubId), Query.limit(1)]);
+  return rows[0] ?? {};
 }

@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0d0820"/>
   <meta name="apple-mobile-web-app-capable" content="yes"/>
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent"/>
-  <title>QRBIX.if</title>
+  <title>QRBIX</title>
 
   <link rel="preconnect" href="https://fonts.googleapis.com"/>
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin/>
@@ -17,11 +17,11 @@
   <!-- Публічний каталог і перевірка Telegram-сесії запускаються паралельно. -->
 
   
-  <script type="module" crossorigin src="./assets/main-BBkb5pvs.js"></script>
-  <link rel="modulepreload" crossorigin href="./assets/appwrite-client-C7AruAx-.js">
-  <link rel="modulepreload" crossorigin href="./assets/preload-helper-BDC9Ay3R.js">
-  <link rel="stylesheet" crossorigin href="./assets/preload-helper-jItlh8U1.css">
-  <link rel="stylesheet" crossorigin href="./assets/main-CKOUpGJK.css">
+  <script type="module" crossorigin src="./assets/appwrite-client-CDi2GKvT.js"></script>
+  <script type="module" crossorigin src="./assets/club-page-DWltlh15.js"></script>
+  <script type="module" crossorigin src="./assets/boot-438bSfGW.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/appwrite-client-jItlh8U1.css">
+  <link rel="stylesheet" crossorigin href="./assets/boot-D4Px6KEl.css">
 </head>
 <body>
   <div id="root"></div>
@@ -54,32 +54,7 @@
       tg.onEvent('themeChanged', applyTheme);
       tg.onEvent('viewportChanged', applyTheme);
 
-      tg.BackButton.onClick(() => {
-        if (window.history.length > 1) window.history.back();
-        else tg.close();
-      });
-
-      const updateBackButton = () => {
-        const path = window.location.pathname;
-        if (path !== '/' && path !== '/booking') tg.BackButton.show();
-        else tg.BackButton.hide();
-      };
-      window.addEventListener('popstate', updateBackButton);
-      updateBackButton();
-
-      tg.MainButton.setParams({ color: '#a78bfa', textColor: '#000000', isVisible: false });
-
-      window.TG_Haptic = {
-        light: () => tg.HapticFeedback?.impactOccurred?.('light'),
-        medium: () => tg.HapticFeedback?.impactOccurred?.('medium'),
-        heavy: () => tg.HapticFeedback?.impactOccurred?.('heavy'),
-        success: () => tg.HapticFeedback?.notificationOccurred?.('success'),
-        error: () => tg.HapticFeedback?.notificationOccurred?.('error')
-      };
-
-      window.TG_User = tg.initDataUnsafe?.user || null;
-      window.TG_QueryId = tg.initDataUnsafe?.query_id || null;
-      window.TG_InitData = tg.initData || '';
+      tg.MainButton?.setParams?.({ color: '#a78bfa', textColor: '#000000', isVisible: false });
     }
     window.addEventListener('error', e => console.error('Global error:', e));
     window.addEventListener('unhandledrejection', e => console.error('Unhandled rejection:', e));

@@ -43,3 +43,5 @@
 .qrbix-seats-empty{padding:8px;color:#c5b8d7;text-align:center}
 @media(max-width:360px){.qrbix-price-card{grid-template-columns:minmax(0,1fr) auto;padding:16px 24px;gap:8px}.qrbix-price-arrow{display:none}.qrbix-zone-name{font-size:14px}.qrbix-price-value>span:first-child{font-size:25px}}
 @media(prefers-reduced-motion:reduce){.qrbix-price-card,.qrbix-carousel-dots span{transition:none}}
+
+.qrbix-promo-content { min-height: 14rem; gap: 1.5rem; overflow-wrap: anywhere; }

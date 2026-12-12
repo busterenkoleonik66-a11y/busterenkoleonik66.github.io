@@ -1,24 +1,5 @@
-/**
- * Cybersfera Admin Panel (standalone сторінка admin.html).
- *
- * Що змінилося проти початкової версії:
- *  - усі запити йдуть через `callFunction` (POST + реальний конверт Appwrite
- *    Functions). Раніше читання викликались як `fetch(..., { method: "GET",
- *    body })` — браузер такий запит відхиляє, тому жодна вкладка не
- *    завантажувалась;
- *  - розмітка будується DOM-хелпером `h()`, а не шаблонними рядками з
- *    `innerHTML`; зникли inline `onclick="closeModal()"`, які в модулі не
- *    працюють (функція не у глобальній області) і через які кнопки "Скасувати"
- *    кидали ReferenceError;
- *  - вкладки описані одним масивом `TABS` (завантаження + рендер + ключ даних)
- *    замість трьох паралельних switch-ів;
- *  - чекбокси та числа формуються явно (`isActive: false`, `Number(...)`),
- *    а не через `Object.fromEntries(new FormData(...))`;
- *  - помилки завантаження видно у вкладці, а не в консолі;
- *  - прибрано кнопку блокування користувача: вона викликала set_user_role з
- *    однаковою роллю в обох гілках, тобто не робила нічого.
- */
-
+import { clubPage, hourText } from "./club-page.js";
+import { getAvailability, subscribeClubChanges } from "./appwrite-client.js";
 import { adminChangePassword, callFunction, authTelegram, createSessionFromToken, getCurrentUser, cancelBooking, listSeats } from "./appwrite-client.js";
 import { getClubId } from "./club-id.js";
 import { h, clear } from "./dom.js";
@@ -270,6 +251,7 @@ function showFormModal({ title, detail, fields = [], submitLabel = "Зберег
 
 const TABS = [
   { id: "dashboard", label: "Дашборд", icon: "📊", key: "dashboard", load: loadDashboard, render: renderDashboard },
+  { id: "home", label: "Головна", icon: "🏠", key: "settings", load: loadSettings, render: renderHome },
   { id: "bookings", label: "Бронювання", icon: "📅", key: "bookings", load: loadBookings, render: renderBookings },
   { id: "seats", label: "Місця", icon: "🪑", key: "seats", load: loadSeats, render: renderSeats },
   { id: "categories", label: "Категорії", icon: "📦", key: "categories", load: loadCategories, render: renderCategories },
@@ -344,7 +326,7 @@ function renderContent() {
   const error = state.errors[tab.id];
   return h("div", { className: "admin-content" }, [
     error ? h("div", { className: "error-banner" }, [h("span", {}, error), h("button", { className: "btn-sm", onClick: () => selectTab(tab.id, { force: true }) }, "Повторити")]) : null,
-    tab.render(),
+    error ? null : tab.render(),
   ]);
 }
 
@@ -367,7 +349,7 @@ function renderDashboard() {
       h("h2", {}, "Поточний стан"),
       h("div", { className: "stats-row" }, [
         statCard("Активні зараз", data.activeNow ?? 0, "Сесій у процесі"),
-        statCard("Всього місць", data.totalSeats ?? 0, "У клубі"),
+        statCard("Вільно зараз", state.data.available, "Активні місця"),
       ]),
     ]),
   ]);
@@ -765,13 +747,18 @@ function showPriceModal(price, missing = []) {
         : { name: "categoryId", label: "Категорія", type: "select", required: true,
             options: missing.map(category => ({ value: category.$id, label: category.name })) },
       hryvniaField("pricePerHour", "За годину, ₴", price?.pricePerHour),
+      { name:"minHours", label:"Мін. годин", type:"number", required:true, min:1, max:24, value:price?.minHours ?? 1 },
+      { name:"maxHours", label:"Макс. годин", type:"number", required:true, min:1, max:24, value:price?.maxHours ?? 12 },
     ],
     onSubmit: ({ pricePerHour, ...values }) => runAction(
-      () => adminApi(price ? "update_price" : "create_price", {
+      () => {
+        if (values.minHours > values.maxHours) throw new Error("Перевір тривалість тарифу");
+        return adminApi(price ? "update_price" : "create_price", {
         ...values,
         id: price?.$id,
         pricePerHour: Math.round(pricePerHour * 100),
-      }),
+        });
+      },
       "Тариф збережено",
       "prices",
     ),
@@ -953,6 +940,71 @@ function jsonText(value, fallback) {
   return typeof parsed === "string" ? parsed : JSON.stringify(parsed, null, 2);
 }
 
+function renderHome() {
+  const initial = state.data.settings;
+  if (!initial) return h("p", {}, "Налаштування клубу відсутні.");
+  const page = clubPage(initial);
+  const fields = (name, label, maxLength) => formField({ name, label, maxLength, value: page[name] });
+  const hourField = (name, label, first) => formField({
+    name, label, type: "select", value: page[name],
+    options: Array.from({ length: 24 }, (_, i) => ({ value: i + first, label: hourText(i + first) })),
+  });
+  const list = h("div", { className: "home-offers" });
+  const add = h("button", { type: "button", className: "btn-secondary", onClick: () => addPromo() }, "+ Додати бонус");
+  function addPromo(promo = {}) {
+    const field = (name, label, maxLength, type = "text") =>
+      formField({ name, label, type, value: promo[name], maxLength, required: true, pattern: type === "text" ? ".*\\S.*" : undefined });
+    const card = h("section", { className: "card", dataset: { id: promo.id || crypto.randomUUID().slice(0, 12) } }, [
+      h("div", { className: "form-row" }, [field("tag", "Позначка", 22), field("big", "Великий напис", 12)]),
+      field("title", "Заголовок", 54), field("text", "Опис", 165, "textarea"),
+      formField({ name: "tone", label: "Колір", type: "select", value: promo.tone || "signal", options:
+        Object.entries({signal:"Рожевий", ice:"Бірюзовий", acid:"Фіолетовий", gold:"Золотий"}).map(([value,label]) => ({value,label})) }),
+      h("button", { type: "button", className: "btn-sm btn-danger", onClick: () => { card.remove(); add.disabled = false; } }, "Видалити бонус"),
+    ]);
+    list.append(card);
+    add.disabled = list.childElementCount >= 8;
+  }
+  page.promos.forEach(addPromo);
+  const save = h("button", { type: "submit", className: "btn-primary" }, "Зберегти зміни");
+  const form = h("form", { className: "settings-form home-editor" }, [
+    h("h2", {}, "Контакти"),
+    h("p", {}, "Очисти адресу або номер, щоб приховати відповідний блок."),
+    fields("address", "Адреса", 100), fields("metro", "Як дістатися", 100),
+    formField({name:"phone", label:"Телефон", type:"tel", maxLength:24, value:page.phone}),
+    h("h2", {}, "Щоденний графік"),
+    h("div", { className:"form-row" }, [hourField("open","Відкриття",0),hourField("close","Закриття",1)]),
+    fields("hoursNote","Підпис до графіка",70),
+    formField({name:"showHours", type:"checkbox", value:page.showHours, label:"Показувати графік на головній"}),
+    h("p", {}, "Години обмежують нові бронювання. Чинні броні зберігаються."),
+    h("h2", {}, "Бонуси"), h("p", {}, "Інформаційні картки. Якщо прибрати всі, розділ зникне."), list, add, save,
+  ]);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    if (save.disabled) return;
+    const value = (name, el = form) => el.querySelector('[name="'+name+'"]').value.trim();
+    const open = Number(value("open")), close = Number(value("close"));
+    if (close - open < page.min) return showToast("Графік закороткий для мінімальної тривалості бронювання", "error");
+    const phone = value("phone");
+    if (phone && (!/^\+?[0-9 ()-]+$/.test(phone) || !/^\d{7,15}$/.test(phone.replace(/\D/g,"")))) return showToast("Перевір номер телефону", "error");
+    const promos = Array.from(list.children, el => ({
+      id:el.dataset.id, tag:value("tag",el), big:value("big",el), title:value("title",el), text:value("text",el), tone:value("tone",el),
+    }));
+    if (promos.some(p => !p.title || !p.text || !p.big || !p.tag)) return showToast("Заповни поля бонусів", "error");
+    const home = {address:value("address"),metro:value("metro"),hoursNote:value("hoursNote"),showHours:form.elements.showHours.checked,phone,promos};
+    const workingHours = JSON.stringify({...parseJson(initial.workingHours,{}),open:hourText(open),close:hourText(close),home});
+    if (workingHours.length > 2000) return showToast("Скороти текст на " + (workingHours.length-2000) + " символів", "error");
+    save.disabled = true;
+    await runAction(async () => {
+      const current = await adminApi("settings", withClub(), "GET");
+      if (current.workingHours !== initial.workingHours) throw new Error("Графік або контакти вже змінили. Онови сторінку.");
+      await adminApi("update_settings", withClub({ workingHours }));
+      initial.workingHours = workingHours;
+    }, "Головну сторінку оновлено");
+    save.disabled = false;
+  });
+  return form;
+}
+
 function renderSettings() {
   const settings = state.data.settings || {};
   const numberFields = [
@@ -981,7 +1033,6 @@ function renderSettings() {
         numberFields.slice(start, start + 3).map(([name, label, min, max]) => formField({ name, label, type: "number", value: settings[name] ?? "", min, max })),
       ),
     ),
-    formField({ name: "workingHours", label: "Графік роботи (JSON)", type: "textarea", value: jsonText(settings.workingHours, {}) }),
     formField({ name: "bookingRules", label: "Правила бронювання (JSON масив)", type: "textarea", value: jsonText(settings.bookingRules, []) }),
     formField({ name: "botCommands", label: "Команди бота (JSON масив)", type: "textarea", value: jsonText(settings.botCommands, []) }),
     h("div", { className: "form-row" }, [
@@ -1001,10 +1052,11 @@ function renderSettings() {
       const raw = formData.get(name);
       if (raw !== "" && raw !== null) payload[name] = Number(raw);
     }
+    if ((payload.minHours ?? settings.minHours) > (payload.maxHours ?? settings.maxHours)) return showToast("Перевір тривалість бронювання", "error");
     // Бекенд тримає ці поля рядками (`validate.js` → stringValue вимагає string),
     // тому надсилаємо назад серіалізований JSON. Некоректний JSON не затираємо
     // мовчки — показуємо помилку і не відправляємо форму.
-    for (const [name, fallback] of [["workingHours", {}], ["bookingRules", []], ["botCommands", []]]) {
+    for (const [name, fallback] of [["bookingRules", []], ["botCommands", []]]) {
       const raw = String(formData.get(name) ?? "").trim();
       if (!raw) {
         payload[name] = JSON.stringify(fallback);
@@ -1131,7 +1183,9 @@ function withClub(params = {}) {
 /* ===== Читання (GET) ===== */
 
 async function loadDashboard() {
-  state.data.dashboard = await adminApi("dashboard", withClub(), "GET");
+  const [dashboard, live] = await Promise.all([adminApi("dashboard", withClub(), "GET"), getAvailability(withClub()).catch(() => null)]);
+  state.data.dashboard = dashboard;
+  state.data.available = live?.counts ? live.counts.free + " / " + live.counts.total : "—";
 }
 async function loadBookings(filters = state.bookingFilters) {
   state.data.bookings = await adminApi("bookings", withClub(filters), "GET");
@@ -1195,8 +1249,7 @@ async function loadTab(tab, { silent = false } = {}) {
     state.errors[tab.id] = error.message;
     if (!silent) showToast(`Не вдалося завантажити «${tab.label}»: ${error.message}`, "error");
   } finally {
-    state.loading = false;
-    render();
+    if (state.activeTab === tab.id) { state.loading = false; render(); }
   }
 }
 
@@ -1204,8 +1257,8 @@ async function loadTab(tab, { silent = false } = {}) {
 function selectTab(tabId, { force = false } = {}) {
   const tab = tabById(tabId);
   state.activeTab = tab.id;
-  render();
-  if (force || ["categories", "seats", "prices"].includes(tab.id) || state.errors[tab.id] || state.data[tab.key] === undefined) loadTab(tab);
+  if (force || ["dashboard", "home", "settings", "categories", "seats", "prices"].includes(tab.id) || state.errors[tab.id] || state.data[tab.key] === undefined) loadTab(tab);
+  else { state.loading = false; render(); }
 }
 
 /** Перезавантаження конкретної вкладки (після дій у ній). */
@@ -1230,21 +1283,8 @@ async function runAction(action, successMessage, refreshTabId, { silent = false 
   }
 }
 
-/** Початкове завантаження: усі вкладки паралельно, збої не зривають решту. */
 async function loadAll() {
-  state.loading = true;
-  render();
-  const results = await Promise.allSettled(TABS.map((tab) => tab.load().then(() => delete state.errors[tab.id])));
-  results.forEach((result, index) => {
-    if (result.status === "rejected") {
-      state.errors[TABS[index].id] = result.reason?.message ?? String(result.reason);
-    }
-  });
-  state.loading = false;
-  render();
-
-  const failed = TABS.filter((tab) => state.errors[tab.id]);
-  if (failed.length) showToast(`Не завантажились: ${failed.map((tab) => tab.label).join(", ")}`, "error");
+  await loadTab(tabById(state.activeTab));
 }
 
 /* ========== Автентифікація ========== */
@@ -1294,6 +1334,19 @@ async function init() {
     renderAccessDenied();
     return;
   }
+  let timer;
+  const refreshCounter = async () => {
+    if (state.activeTab !== "dashboard" || document.hidden || state.loading) return;
+    const live = await getAvailability(withClub()).catch(() => null);
+    state.data.available = live?.counts ? live.counts.free + " / " + live.counts.total : "—";
+    if (state.activeTab === "dashboard" && !state.loading) render();
+  };
+  subscribeClubChanges(["slots","categories","seats"], () => {
+    clearTimeout(timer);
+    timer = setTimeout(refreshCounter, 400);
+  });
+  document.addEventListener("visibilitychange",refreshCounter);
+  setInterval(refreshCounter,15000);
   // Вантажимо лише активну вкладку; решта — ліниво, при першому відкритті.
   await loadTab(tabById(state.activeTab));
 }

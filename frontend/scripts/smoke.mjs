@@ -103,7 +103,7 @@ try {
 
   // Перевіряємо, що точка запуску завантажує UI та обробляє авторизацію.
   const indexHtml = pagesHtml.find((item) => item.page === "index.html").html;
-  const entry = indexHtml.match(/src="(\.?\/?assets\/main-[^"]+)"/)?.[1];
+  const entry = indexHtml.match(/src="(\.?\/?assets\/(?:boot|main)-[^"]+)"/)?.[1];
   check("index.html підключає точку запуску", Boolean(entry));
   if (entry) {
     const boot = await (await fetch(new URL(entry, `${origin}/`))).text();
